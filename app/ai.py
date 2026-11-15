@@ -36,6 +36,8 @@ COACH_TASK = """این بخش‌ها را بنویس:
 شرایط، نماد، زمان و مدیریت ریسکی که داده‌ها از آن حمایت می‌کنند.
 ## سه قانون برای معامله‌های بعدی
 قانون‌های مشخص و قابل سنجش.
+## Kronos
+اگر داده kronos_forecasts هست، بگو دقت Kronos تا الان معنی‌دار بوده یا نه (meaningful) و معامله‌های هم‌جهت با آن بهتر بوده‌اند یا نه. اگر نمونه کم است صریح بگو. اگر داده نیست این بخش را ننویس.
 ## تغییر نسبت به گزارش قبلی
 اگر گزارش قبلی هست بگو چه بهتر و چه بدتر شده. اگر نیست این بخش را ننویس."""
 BRIEF_TASK = """برای بازار خواسته‌شده یک جمع‌بندی فاندامنتال بنویس:
@@ -180,7 +182,8 @@ def coach_payload(overview: dict, trades: list, notes: dict) -> dict:
             "flags": [FLAG_LABELS[f] for f in t["flags"]], "setup": note.get("setup", ""),
             "emotion": note.get("emotion", ""), "rating": note.get("rating"), "note": note.get("note", "")[:300],
         })
-    return {"summary": overview["summary"], "behaviour": overview["flags"], "by": overview["tables"],
+    extra = {"kronos_forecasts": overview["kronos"]} if overview.get("kronos", {}).get("scorecards") else {}
+    return {**extra, "summary": overview["summary"], "behaviour": overview["flags"], "by": overview["tables"],
             "profile": overview["profile"], "currency": overview.get("currency", ""), "recent_trades": recent}
 
 

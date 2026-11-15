@@ -13,9 +13,10 @@ A local-first analytics product that captures MetaTrader trades automatically an
 - Developed risk and performance metrics: R multiple, profit factor, expectancy, maximum drawdown and captured share of favourable excursion.
 - Implemented rule-based detection of trading behaviours and quantified the profit or loss linked to each one.
 - Combined economic calendars and RSS news into per-market fundamentals with surprise analysis and source health tracking.
+- Integrated the open-source Kronos foundation model in an isolated environment and built an evaluation loop that scores every forecast against realised candles with a binomial significance test.
 - Integrated a configurable LLM coach that uses structured statistics and removes account identity before sending data.
 - Delivered Persian right-to-left dashboards with eight themes, self-updating desktop launchers and automated backups.
-- Wrote 66 automated tests and reproduced a concurrency failure under load before fixing it with per-thread database connections.
+- Wrote 77 automated tests and reproduced a concurrency failure under load before fixing it with per-thread database connections.
 
 ## The problem
 

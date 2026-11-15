@@ -417,6 +417,104 @@ function closeDrawer() { $("#drawer").hidden = true; $("#scrim").hidden = true; 
 $("#scrim").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 
+function kronosChart(candles, f) {
+  if (candles.length < 2) return "";
+  const W = Math.max($("#view").clientWidth - 40, 280), H = W < 600 ? 220 : 300, L = 64, R = 10, T = 12, B = 24;
+  const past = candles.slice(-100), steps = f ? f.mean_close.length : 0, n = past.length + steps;
+  const values = past.flatMap((c) => [c.high, c.low]).concat(f ? f.paths.flat() : []);
+  let lo = Math.min(...values), hi = Math.max(...values);
+  const pad = (hi - lo || 1) * 0.06; lo -= pad; hi += pad;
+  const x = (i) => L + 10 + (W - L - R - 10) * (i / (n - 1));
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const line = (pts) => pts.map(([i, v], k) => `${k ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join("");
+  const step = niceStep((hi - lo) / 4);
+  let grid = "";
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step)
+    grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" fill="var(--muted)" font-size="12">${Number(v.toFixed(5))}</text>`;
+  const wicks = past.map((c, i) => `<line x1="${x(i)}" x2="${x(i)}" y1="${y(c.high)}" y2="${y(c.low)}" stroke="var(${c.close >= c.open ? "--up" : "--down"})" stroke-width="1"/>`).join("");
+  const base = past.length - 1;
+  let future = "";
+  if (f) {
+    const top = f.mean_close.map((_, k) => Math.max(...f.paths.map((p) => p[k])));
+    const bottom = f.mean_close.map((_, k) => Math.min(...f.paths.map((p) => p[k])));
+    const area = [[base, f.base_close], ...top.map((v, k) => [base + k + 1, v])];
+    const back = bottom.map((v, k) => [base + k + 1, v]).reverse();
+    future = `<path d="${line(area.concat(back, [[base, f.base_close]]))}Z" fill="var(--accent)" opacity=".13"/>`
+      + `<path d="${line([[base, f.base_close], ...f.mean_close.map((v, k) => [base + k + 1, v])])}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="6 4"/>`
+      + `<line x1="${x(base)}" x2="${x(base)}" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="2 4"/>`;
+  }
+  const closes = `<path d="${line(past.map((c, i) => [i, c.close]))}" fill="none" stroke="var(--ink)" stroke-width="1.5"/>`;
+  return `<div class="chart"><svg dir="ltr" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img" aria-label="قیمت اخیر و مسیر پیش‌بینی Kronos">${grid}${wicks}${closes}${future}</svg>
+    <div class="legend"><span style="--c:var(--ink)">قیمت بسته شدن</span><span style="--c:var(--accent)">میانگین مسیرهای Kronos و بازه آن‌ها</span></div></div>`;
+}
+
+async function viewKronos() {
+  const d = await api(`/api/kronos${state.kronosSymbol ? `?symbol=${encodeURIComponent(state.kronosSymbol)}` : ""}`);
+  const c = d.config;
+  $("#filters").innerHTML = "";
+  const setup = !d.installed ? `<section class="block" style="margin-bottom:20px"><h2>نصب Kronos</h2>
+      <p class="muted">مدل در محیط جداگانه‌ای اجرا می‌شود تا برنامه اصلی سبک بماند. نصب چند صد مگابایت دانلود دارد و بار اول مدل هم از Hugging Face گرفته می‌شود.</p>
+      ${d.installing ? `<p>در حال نصب. این صفحه را بعداً تازه کن.</p>` : `<p style="margin-top:10px"><button class="btn" id="k-install">نصب Kronos</button></p>`}
+      ${d.install_log ? `<pre class="log">${esc(d.install_log)}</pre>` : ""}</section>` : "";
+  const card = (s, x) => `<tr><td><bdi>${esc(s)}</bdi></td><td>${plain(x.scored)}</td><td>${x.hit_rate == null ? "–" : unit(x.hit_rate, "%", 1)}</td>
+    <td>${x.confident_hit_rate == null ? "–" : `${unit(x.confident_hit_rate, "%", 1)} <span class="muted">(${x.confident})</span>`}</td>
+    <td>${x.skill == null ? "–" : unit(x.skill, "%", 1)}</td><td>${x.meaningful ? '<span class="up">معنی‌دار</span>' : '<span class="muted">هنوز نه</span>'}</td></tr>`;
+  const cards = Object.entries(d.summary.scorecards);
+  const f = d.latest;
+  const latestText = f ? (() => {
+    const paths = f.paths.length, up = Math.round(f.up_share * paths);
+    return `<div class="lean"><b class="${f.pred_move >= 0 ? "up" : "down"}"><span class="num">${f.pred_move >= 0 ? "+" : ""}${f.pred_move.toFixed(2)}%</span></b>
+      <span class="muted">میانگین ${paths} مسیر برای ${f.horizon} کندل ${esc(c.timeframe)} بعد از ${stamp(f.base_time)}. ${up} مسیر از ${paths} صعودی‌اند.</span></div>`;
+  })() : `<p class="muted">${d.symbol ? `هنوز پیش‌بینی‌ای ساخته نشده. کندل‌های دریافت‌شده: ${plain(d.candle_counts[d.symbol] || 0)}، حداقل لازم: 120.` : "اول نماد را انتخاب و ذخیره کن."}</p>`;
+  const chips = c.symbols.map((s) => `<button data-ks="${esc(s)}" aria-pressed="${s === d.symbol}"><bdi>${esc(s)}</bdi></button>`).join("");
+  $("#view").innerHTML = `<h1 class="page-title">پیش‌بینی Kronos</h1>
+    <p class="page-sub">Kronos مدل متن‌باز پیش‌بینی کندل است. هر پیش‌بینی بعد از بسته شدن کندل‌های بعدی سنجیده می‌شود، پس این صفحه نشان می‌دهد مدل روی بازار تو واقعاً چقدر درست می‌گوید. این سیگنال معامله نیست.</p>
+    ${d.demo ? `<p class="demo">داده‌های این صفحه نمونه و ساختگی‌اند.</p>` : ""}
+    ${setup}
+    ${d.last_error ? `<p class="down" style="margin-bottom:12px">آخرین خطا: ${esc(d.last_error)}</p>` : ""}
+    ${chips ? `<div class="bar-row"><div class="chips" role="group" aria-label="نماد">${chips}</div>${d.installed ? `<button class="btn quiet" id="k-run">${d.busy ? "در حال اجرا…" : "اجرای الان"}</button>` : ""}</div>` : ""}
+    ${d.symbol ? `<section class="hero" style="padding:16px 20px">${latestText}${kronosChart(d.candles, f)}</section>` : ""}
+    <div class="cols">
+      <section class="block"><h2>دقت تا الان</h2>
+        ${cards.length ? `<div class="scroll"><table><thead><tr><th>نماد</th><th>سنجیده</th><th>جهت درست</th><th>وقتی مسیرها هم‌نظرند</th><th>بهتر از «قیمت ثابت»</th><th>آماری</th></tr></thead><tbody>${cards.map(([s, x]) => card(s, x)).join("")}</tbody></table></div>
+        <p class="caution">جهت درست باید به‌طور معنی‌دار بالای ۵۰٪ باشد تا ارزش داشته باشد. «معنی‌دار» یعنی دست‌کم ۳۰ پیش‌بینی سنجیده و احتمال تصادفی بودن کمتر از ۵٪.</p>` : `<p class="muted">بعد از اولین پیش‌بینی‌ها پر می‌شود.</p>`}
+      </section>
+      <section class="block"><h2>معامله‌های تو و Kronos</h2>
+        <div class="scroll"><table><thead><tr><th></th><th>تعداد</th><th>برد</th><th>میانگین</th><th>جمع</th></tr></thead><tbody>${d.summary.alignment.map((r) => `<tr><td>${esc(r.name)}</td><td>${plain(r.count)}</td><td>${r.win_rate == null ? "–" : unit(r.win_rate, "%", 0)}</td><td>${money(r.expectancy)}</td><td>${money(r.net)}</td></tr>`).join("")}</tbody></table></div>
+        <p class="caution">معامله‌ای حساب می‌شود که حداکثر دو کندل بعد از یک پیش‌بینی باز شده باشد.</p>
+      </section>
+    </div>
+    ${d.recent.length ? `<section class="block" style="margin-bottom:20px"><h2>پیش‌بینی‌های اخیر</h2><div class="scroll"><table><thead><tr><th>کندل پایه</th><th>پیش‌بینی</th><th>هم‌نظری</th><th>واقعی</th><th>نتیجه</th></tr></thead><tbody>
+      ${d.recent.map((r) => `<tr><td>${stamp(r.base_time)}</td><td>${unit(r.pred_move, "%", 2)}</td><td>${unit(r.agreement * 100, "%", 0)}</td><td>${r.complete ? unit(r.actual_move, "%", 2) : '<span class="muted">در انتظار</span>'}</td><td>${!r.complete || r.hit == null ? "–" : r.hit ? '<span class="up">درست</span>' : '<span class="down">غلط</span>'}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
+    <section class="block"><h2>تنظیمات</h2>
+      <form class="form" id="k-form">
+        <label class="check" style="grid-column:1/-1"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}>Kronos روشن باشد</label>
+        <label style="grid-column:1/-1">نمادها<input class="ltr" type="text" name="symbols" value="${esc(c.symbols.join(", "))}" placeholder="XAUUSD@, US30"><small>دقیقاً به همان اسمی که بروکر نشان می‌دهد. نمادهایی که معامله کرده‌ای: ${d.symbols_known.map((s) => `<bdi>${esc(s)}</bdi>`).join("، ") || "هنوز هیچ"}</small></label>
+        <label>تایم‌فریم<select name="timeframe">${["M15", "H1", "H4"].map((t) => `<option ${t === c.timeframe ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label>چند کندل جلوتر<input type="number" name="horizon" min="1" max="48" value="${c.horizon}"></label>
+        <label>مدل<select name="model"><option value="mini">mini، سریع‌ترین</option><option value="small">small، پیشنهادی</option><option value="base">base، دقیق‌تر و کندتر</option></select></label>
+        <label>تعداد مسیر<input type="number" name="samples" min="1" max="20" value="${c.samples}"><small>مسیرهای بیشتر یعنی سنجش بهتر هم‌نظری و اجرای کندتر.</small></label>
+        <label style="grid-column:1/-1">آینه Hugging Face<input class="ltr" type="text" name="hf_endpoint" value="${esc(c.hf_endpoint)}" placeholder="خالی یعنی خود huggingface.co"><small>اگر دانلود مدل انجام نشد، پراکسی صفحه «هوش مصنوعی و منبع‌ها» هم برای Kronos استفاده می‌شود.</small></label>
+        <label>پوشه مدل دانلودشده<input class="ltr" type="text" name="model_dir" value="${esc(c.model_dir)}"></label>
+        <label>پوشه توکنایزر دانلودشده<input class="ltr" type="text" name="tokenizer_dir" value="${esc(c.tokenizer_dir)}"></label>
+        <div style="grid-column:1/-1"><button class="btn">ذخیره تنظیمات Kronos</button></div>
+      </form>
+    </section>`;
+  $("#k-form [name=model]").value = c.model;
+  $("#k-install")?.addEventListener("click", async () => { await fetch("/api/kronos/install", jsonPost()); toast("نصب شروع شد"); setTimeout(render, 1500); });
+  $("#k-run")?.addEventListener("click", async () => { await fetch("/api/kronos/run", jsonPost()); toast("اگر کندل تازه‌ای باشد، پیش‌بینی ساخته می‌شود"); setTimeout(render, 4000); });
+  document.querySelectorAll("[data-ks]").forEach((b) => b.addEventListener("click", () => { state.kronosSymbol = b.dataset.ks; render(); }));
+  $("#k-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const g = new FormData(e.target);
+    const body = { enabled: g.has("enabled"), symbols: g.get("symbols").split(/[,،\s]+/).filter(Boolean), timeframe: g.get("timeframe"),
+      horizon: +g.get("horizon"), model: g.get("model"), samples: +g.get("samples"), hf_endpoint: g.get("hf_endpoint").trim(),
+      model_dir: g.get("model_dir").trim(), tokenizer_dir: g.get("tokenizer_dir").trim() };
+    try { await put("/api/settings", { kronos: body }); toast("تنظیمات Kronos ذخیره شد"); render(); }
+    catch { toast("تنظیمات را بررسی کن. آدرس آینه باید با http شروع شود"); }
+  });
+}
+
 function reportHtml(text) {
   const out = [];
   let list = false;
@@ -616,7 +714,7 @@ function viewSources() {
   });
 }
 
-const VIEWS = { overview: viewOverview, news: viewNews, coach: viewCoach, sources: viewSources, trades: viewTrades, patterns: viewPatterns, rules: viewRules, theme: viewTheme, connect: viewConnect };
+const VIEWS = { overview: viewOverview, news: viewNews, kronos: viewKronos, coach: viewCoach, sources: viewSources, trades: viewTrades, patterns: viewPatterns, rules: viewRules, theme: viewTheme, connect: viewConnect };
 
 async function render() {
   document.querySelectorAll("#nav button").forEach((b) => b.toggleAttribute("aria-current", false));

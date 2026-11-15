@@ -567,3 +567,119 @@ def test_finds_claude_code_inside_the_desktop_app(tmp_path):
     found = ai.desktop_claude([tmp_path])
     assert "2.1.309" in found and found.endswith("claude")
     assert ai.desktop_claude([tmp_path / "missing"]) is None
+
+
+# --- Kronos --------------------------------------------------------------------
+from app import forecast  # noqa: E402
+
+KRONOS = {**db.DEFAULT_SETTINGS["kronos"], "enabled": True, "symbols": ["XAUUSD"], "horizon": 3, "samples": 2}
+
+
+def bars(n, start=1_790_006_400, step=3600, drift=1.0):
+    return [[start + i * step, 100 + i * drift, 101 + i * drift, 99 + i * drift, 100.5 + i * drift, 10] for i in range(n)]
+
+
+def sync_candles(conn, rows, now=NOW):
+    apply_sync(conn, SyncIn(account=ACC, candles=[{"symbol": "XAUUSD", "tf": "H1", "bars": rows}]), now)
+
+
+def test_candles_are_stored_in_utc_and_requested_incrementally(conn):
+    db.put_setting(conn, "kronos", KRONOS)
+    assert forecast.candle_requests(conn) == ["CANDLES|XAUUSD|H1|0|500"]
+    rows = bars(5)
+    rows.append([rows[-1][0] + 3600, 100, 99, 101, 100, 1])  # high below low: dropped
+    sync_candles(conn, rows)
+    stored = forecast.load_candles(conn, "XAUUSD", "H1")
+    assert len(stored) == 5 and stored[0]["time_utc"] == rows[0][0] - 7200
+    assert forecast.candle_requests(conn) == [f"CANDLES|XAUUSD|H1|{rows[4][0]}|500"]
+    db.put_setting(conn, "kronos", {**KRONOS, "enabled": False})
+    assert forecast.candle_requests(conn) == []
+
+
+def fake_runner(job, config, proxy):
+    last = job["candles"][-1][4]
+    return {"close": [last + 1, last + 2, last + 3], "high": [last + 2] * 3, "low": [last] * 3,
+            "paths": [[last + 1, last + 2, last + 3], [last - 1, last - 2, last + 1]], "seconds": 0.1}
+
+
+def test_scheduler_runs_once_per_new_candle(conn):
+    db.put_setting(conn, "kronos", KRONOS)
+    sync_candles(conn, bars(forecast.MIN_CONTEXT - 1))
+    job = forecast.Scheduler(lambda: conn, None)
+    job.tick(conn, runner=fake_runner)
+    assert conn.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0] == 0
+    sync_candles(conn, bars(forecast.MIN_CONTEXT))
+    job.tick(conn, runner=fake_runner)
+    job.tick(conn, runner=fake_runner)
+    assert conn.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0] == 1
+    f = forecast.latest(conn, "XAUUSD", "H1")
+    assert f["up_share"] == 1.0 and f["pred_move"] > 0
+    assert forecast.chart_lines(conn)[0].startswith("INFO|Kronos XAUUSD H1: +")
+
+
+def test_scheduler_reports_runner_errors(conn):
+    db.put_setting(conn, "kronos", KRONOS)
+    sync_candles(conn, bars(forecast.MIN_CONTEXT))
+    job = forecast.Scheduler(lambda: conn, None)
+
+    def broken(*a):
+        raise forecast.RunError("no weights")
+    job.tick(conn, runner=broken)
+    assert "no weights" in job.last_error
+
+
+def test_forecasts_are_scored_against_later_candles(conn):
+    db.put_setting(conn, "kronos", KRONOS)
+    sync_candles(conn, bars(forecast.MIN_CONTEXT))
+    forecast.Scheduler(lambda: conn, None).tick(conn, runner=fake_runner)
+    rows = forecast.evaluate(conn, "XAUUSD", "H1")
+    assert rows[0]["complete"] is False
+    sync_candles(conn, bars(forecast.MIN_CONTEXT + 3))  # prices keep rising
+    row = forecast.evaluate(conn, "XAUUSD", "H1")[0]
+    assert row["complete"] and row["hit"] is True and row["actual_move"] > 0
+    card = forecast.scorecard([row])
+    assert card["scored"] == 1 and card["hit_rate"] == 100 and card["meaningful"] is False
+
+
+def test_p_value_and_meaningful_threshold():
+    assert forecast._p_value(5, 10) == 1.0
+    assert forecast._p_value(25, 30) < 0.001
+    assert 0.0 < forecast._p_value(600, 1000) < 0.0001
+    rows = [{"complete": True, "hit": True, "agreement": 1, "mae": 1, "naive_mae": 2}] * 30
+    assert forecast.scorecard(rows)["meaningful"] is True and forecast.scorecard(rows)["skill"] == 50
+
+
+def test_trades_are_marked_with_or_against_a_fresh_forecast(conn):
+    db.put_setting(conn, "kronos", KRONOS)
+    sync_candles(conn, bars(forecast.MIN_CONTEXT))
+    forecast.Scheduler(lambda: conn, None).tick(conn, runner=fake_runner)
+    base = forecast.latest(conn, "XAUUSD", "H1")["base_time"]
+    trade = {"closed": True, "symbol": "XAUUSD", "open_time": base + 1800, "side": "buy", "net": 5}
+    assert forecast.align_trades(conn, [trade])[0]["with_kronos"] is True
+    assert forecast.align_trades(conn, [{**trade, "side": "sell"}])[0]["with_kronos"] is False
+    assert forecast.align_trades(conn, [{**trade, "open_time": base + 5 * 3600}]) == []
+
+
+def test_kronos_api_and_settings(client):
+    data = client.get("/api/kronos").json()
+    assert data["installed"] is False and data["symbol"] == ""
+    bad = {"kronos": {**KRONOS, "timeframe": "D1"}}
+    assert client.put("/api/settings", json=bad).status_code == 422
+    good = {"kronos": {**KRONOS, "symbols": ["XAUUSD@", " XAUUSD@ ", "US30"]}}
+    assert client.put("/api/settings", json=good).status_code == 200
+    assert client.get("/api/kronos").json()["config"]["symbols"] == ["XAUUSD@", "US30"]
+    token = client.get("/api/settings").json()["token"]
+    reply = client.post("/api/ea/sync", json=body(), headers={"X-Journal-Token": token}).text
+    assert "CANDLES|XAUUSD@|H1|0|500" in reply
+
+
+def test_build_job_uses_local_folders_when_given():
+    job = forecast.build_job([{"time_utc": 1, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 3}],
+                             {**KRONOS, "model_dir": "/w/model"})
+    assert job["model"] == "/w/model" and job["tokenizer"] == "NeoQuasar/Kronos-Tokenizer-base"
+    assert job["step"] == 3600 and job["candles"][0] == [1, 1, 2, 0.5, 1.5, 3]
+
+
+def test_apple_silicon_gets_a_native_python(monkeypatch):
+    monkeypatch.setattr(forecast, "apple_silicon", lambda: True)
+    assert forecast.python_request() == "cpython-3.12-macos-aarch64-none"

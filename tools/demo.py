@@ -57,6 +57,35 @@ def _seed_news(conn, now):
     conn.commit()
 
 
+def _seed_kronos(conn, now, rng):
+    """Invented candles and forecasts so the Kronos page can be explored without the model."""
+    import json
+    hour = 3600
+    start = (now // hour) * hour - 500 * hour
+    price, candles = 2640.0, []
+    for i in range(500):
+        o = price
+        c = o + rng.gauss(0, 3)
+        candles.append((start + i * hour, o, max(o, c) + abs(rng.gauss(0, 1.5)), min(o, c) - abs(rng.gauss(0, 1.5)), c))
+        price = c
+    conn.executemany("INSERT INTO candles VALUES('XAUUSD',?,?,?,?,?,?,?,100)",
+                     [("H1", t, t + OFFSET, o, h, l, c) for t, o, h, l, c in candles])
+    for k in range(120, 500, 3):
+        base_t, base_c = candles[k][0], candles[k][4]
+        future = [x[4] for x in candles[k + 1:k + 13]]
+        drift = (future[-1] - base_c) if len(future) == 12 and rng.random() < 0.25 else rng.gauss(0, 6)
+        paths = [[base_c + drift * (j + 1) / 12 + rng.gauss(0, 3) for j in range(12)] for _ in range(8)]
+        mean = [sum(p[j] for p in paths) / 8 for j in range(12)]
+        up = sum(p[-1] > base_c for p in paths) / 8
+        conn.execute("INSERT INTO forecasts(symbol,tf,base_time,base_close,horizon,model,created_at,mean_close,mean_high,mean_low,paths,up_share,seconds) "
+                     "VALUES('XAUUSD','H1',?,?,12,'small',?,?,?,?,?,?,2.1)",
+                     (base_t, base_c, base_t + 60, json.dumps(mean), json.dumps([m + 1 for m in mean]),
+                      json.dumps([m - 1 for m in mean]), json.dumps(paths), up))
+    from app import db
+    db.put_setting(conn, "kronos", {**db.DEFAULT_SETTINGS["kronos"], "enabled": True, "symbols": ["XAUUSD"]})
+    conn.commit()
+
+
 def seed(path):
     Path(path).unlink(missing_ok=True)
     for suffix in ("-wal", "-shm"):
@@ -89,4 +118,5 @@ def seed(path):
                             time=now - 2400 + OFFSET, sl=2644.0, tp=2668.0, profit=65.0)]
     apply_sync(conn, SyncIn(account=ACCOUNT, positions=positions), now)
     _seed_news(conn, now)
+    _seed_kronos(conn, now, rng)
     conn.close()

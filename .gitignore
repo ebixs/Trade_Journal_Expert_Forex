@@ -5,3 +5,4 @@ __pycache__/
 *.ex4
 *.ex5
 .DS_Store
+.venv-kronos/

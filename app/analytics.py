@@ -240,7 +240,7 @@ def narrate(trade: dict, tz: ZoneInfo, currency: str = "") -> str:
     return " ".join(parts)
 
 
-def _group_stats(trades: list) -> dict:
+def group_stats(trades: list) -> dict:
     wins = [t for t in trades if t["net"] > 0]
     losses = [t for t in trades if t["net"] < 0]
     gross_win = sum(t["net"] for t in wins)
@@ -269,7 +269,7 @@ def _breakdown(trades: list, key, order=None) -> list:
     for trade in trades:
         groups[key(trade)].append(trade)
     names = order or sorted(groups, key=lambda k: -len(groups[k]))
-    return [{"name": n, **_group_stats(groups[n])} for n in names if n in groups]
+    return [{"name": n, **group_stats(groups[n])} for n in names if n in groups]
 
 
 def equity_curve(closed: list) -> tuple[list, float]:
@@ -330,7 +330,7 @@ def _behaviour_insights(closed: list, currency: str) -> list:
         rest = [t for t in closed if flag not in t["flags"]]
         if len(marked) < 3:
             continue
-        s, other = _group_stats(marked), _group_stats(rest)
+        s, other = group_stats(marked), group_stats(rest)
         if s["net"] >= 0 and (other["expectancy"] or 0) <= (s["expectancy"] or 0):
             continue
         evidence = (f"{s['count']} معامله با جمع {signed(s['net'], currency)} و برد {s['win_rate']:.0f}٪")
@@ -394,7 +394,7 @@ def strategy_profile(closed: list) -> dict | None:
 
 def build_overview(trades: list, tz: ZoneInfo, currency: str) -> dict:
     closed = [t for t in trades if t["closed"]]
-    summary = _group_stats(closed)
+    summary = group_stats(closed)
     curve, max_dd = equity_curve(closed)
     win_streak, loss_streak = streaks(closed)
     summary.update({

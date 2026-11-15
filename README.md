@@ -12,7 +12,7 @@
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-local%20server-009688?logo=fastapi&logoColor=white">
   <img alt="SQLite" src="https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white">
   <img alt="MQL" src="https://img.shields.io/badge/MQL5%20%2F%20MQL4-read--only%20expert-E6B553">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-66%20passing-46D68A">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-77%20passing-46D68A">
   <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows-supported-555">
 </p>
 
@@ -37,6 +37,7 @@ This project records every trade automatically, keeps the data on your own compu
 | **A story for every trade** | Entry, risk, exit, R multiple, best and worst price, and a timeline written in Persian. |
 | **Behaviour analytics** | Detects revenge entries, size increases after losses, missing stops, widened stops, early exits, overtrading and entries around high-impact news, and shows what each one cost. |
 | **Fundamentals by market** | Choose Dow, Nasdaq, gold, EUR/USD, GBP/USD or oil. See upcoming events, released figures against forecast, the usual reaction and relevant headlines. |
+| **Kronos forecasts** | Runs the open-source Kronos candlestick model on your broker's candles, scores every forecast against what happened next, and compares your trades taken with or against it. |
 | **AI coach** | Reads your statistics, recent trades, notes and its own previous report. Works through Claude Code, an API key, or a copy-and-paste flow with no connection. |
 | **Discipline on the chart** | Daily loss limit, trade limit, loss streak, cooldown, missing stop and pre-news warnings appear in MetaTrader. |
 | **Personal look** | Eight themes, including EXS, Matrix and AI, plus custom accent, density and text size. |
@@ -92,6 +93,8 @@ flowchart LR
 - **Trades are derived, not stored.** Raw deals are the source of truth, so a better metric recalculates all history.
 - **Risk comes from the trade itself.** Money per price unit is taken from realised profit, so R multiples need no tick-value tables.
 - **Broker time is normalised.** Deals are converted from each broker's server time to UTC on arrival.
+- **Heavy models stay outside the server.** Kronos runs in its own environment, so PyTorch never loads into the journal.
+- **Forecasts are graded, not trusted.** Each one is scored once its candles close, with a significance test against a coin flip.
 - **One expert source, two platforms.** The same file builds as `.mq4` and `.mq5`.
 - **A failing source stays isolated.** Each feed reports its own status and never stops the others.
 
@@ -130,6 +133,9 @@ app/markets.py      Market rules, event reactions, rule-based briefs
 app/feeds.py        Calendar and news collection
 app/ai.py           Coach and briefs through a configurable service
 app/backup.py       Daily backups without the API key
+app/forecast.py     Kronos: candles, separate model environment, scheduling, scoring
+app/kronos_model/   Vendored Kronos model code (MIT, ShiYu)
+tools/kronos_run.py Runs one forecast inside .venv-kronos
 app/static/         Dashboard and themes
 launcher.py         Desktop shortcut: update, start, open
 tests/              Automated tests
@@ -145,14 +151,15 @@ pytest
 | Area | Status |
 |---|---|
 | macOS with MT5 on a demo account | Working: compiled, connected, live news and calendar |
-| Server, analytics, backups, launcher logic | Covered by 66 automated tests |
+| Server, analytics, backups, launcher logic | Covered by 77 automated tests |
 | Windows launcher and MT4 build | Written, not yet run on real systems |
+| Kronos | Runner tested with real PyTorch and a tiny random model; real weights not yet run |
 | AI briefs | Working through Claude Code on a Pro plan; API-key path tested with a local stand-in |
 | Netting accounts | Basic support; position reversals may not split exactly |
 
 ## Copyright
 
-Copyright © 2026 ebixs (EXS). All rights reserved. The code and artwork are public for viewing only. See [LICENSE](LICENSE).
+Copyright © 2026 ebixs (EXS). All rights reserved. The code and artwork are public for viewing only. See [LICENSE](LICENSE). The vendored Kronos model code in `app/kronos_model` is MIT-licensed by its authors.
 
 ## Disclaimer
 

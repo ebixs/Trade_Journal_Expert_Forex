@@ -4,7 +4,7 @@
 //| This expert is read-only: it contains no order functions.        |
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026 ebixs (EXS). All rights reserved."
-#property version   "1.11"
+#property version   "1.20"
 #ifdef __MQL4__
 #property strict
 #endif
@@ -16,7 +16,8 @@ input int    InpDays     = 90;                      // Days of history for the f
 input bool   InpPopups   = true;                    // Show a popup for each new alert
 
 #define BATCH        150
-#define MAX_LABELS   6
+#define MAX_LABELS   8
+#define MAX_CANDLE_SETS 6
 #define MAX_SEEN     200
 #define MFE_MAX_BARS 20160
 #define PREFIX       "TJ_"
@@ -429,6 +430,75 @@ string CalendarJson()
 #endif
 
 //--- journal connection ----------------------------------------------
+//--- candles for Kronos --------------------------------------------
+struct CandleRequest
+  {
+   string symbol;
+   string tf;
+   long   from;    // newest broker time the journal holds; 0 means none yet
+   int    limit;
+  };
+CandleRequest g_candleRequests[];
+
+int TfSeconds(const string tf)
+  {
+   if(tf == "M15")
+      return 900;
+   if(tf == "H1")
+      return 3600;
+   if(tf == "H4")
+      return 14400;
+   return 0;
+  }
+
+ENUM_TIMEFRAMES TfPeriod(const string tf)
+  {
+   if(tf == "M15")
+      return PERIOD_M15;
+   if(tf == "H4")
+      return PERIOD_H4;
+   return PERIOD_H1;
+  }
+
+string CandleSetJson(const CandleRequest &request)
+  {
+   int seconds = TfSeconds(request.tf);
+   if(seconds == 0 || !SymbolSelect(request.symbol, true))
+      return "";
+   int count = request.limit;
+   if(request.from > 0)
+     {
+      long missing = ((long)TimeCurrent() - request.from) / seconds + 2;
+      if(missing < count)
+         count = (int)missing;
+     }
+   if(count <= 0)
+      return "";
+   MqlRates rates[];
+   int got = CopyRates(request.symbol, TfPeriod(request.tf), 1, count, rates); // from 1: closed bars only
+   if(got <= 0)
+      return "";
+   string bars = "";
+   for(int i = 0; i < got; i++)
+      bars += (i == 0 ? "" : ",") + "[" + LongText((long)rates[i].time) + "," + Num(rates[i].open) + ","
+              + Num(rates[i].high) + "," + Num(rates[i].low) + "," + Num(rates[i].close) + ","
+              + LongText((long)rates[i].tick_volume) + "]";
+   return "{\"symbol\":" + JsonText(request.symbol) + ",\"tf\":" + JsonText(request.tf)
+          + ",\"bars\":[" + bars + "]}";
+  }
+
+string CandlesJson()
+  {
+   string out = "";
+   for(int i = 0; i < ArraySize(g_candleRequests); i++)
+     {
+      string part = CandleSetJson(g_candleRequests[i]);
+      if(part != "")
+         out += (out == "" ? "" : ",") + part;
+     }
+   return out;
+  }
+
 string DealsJson()
   {
    if(g_cursor < 0)
@@ -518,12 +588,27 @@ void ApplyReply(const string reply)
    string lines[];
    int total = StringSplit(reply, '\n', lines);
    int shown = 1;
+   ArrayResize(g_candleRequests, 0);
    for(int i = 0; i < total; i++)
      {
       string parts[];
       int fields = StringSplit(lines[i], '|', parts);
       if(fields == 2 && parts[0] == "CURSOR")
          g_cursor = StringToInteger(parts[1]);
+      if(fields == 5 && parts[0] == "CANDLES" && ArraySize(g_candleRequests) < MAX_CANDLE_SETS)
+        {
+         int slot = ArraySize(g_candleRequests);
+         ArrayResize(g_candleRequests, slot + 1);
+         g_candleRequests[slot].symbol = parts[1];
+         g_candleRequests[slot].tf = parts[2];
+         g_candleRequests[slot].from = StringToInteger(parts[3]);
+         g_candleRequests[slot].limit = (int)StringToInteger(parts[4]);
+        }
+      if(fields == 2 && parts[0] == "INFO" && shown <= MAX_LABELS)
+        {
+         ShowLine(shown, parts[1], clrSilver);
+         shown++;
+        }
       if(fields == 4 && parts[0] == "ALERT")
         {
          if(shown <= MAX_LABELS)
@@ -548,7 +633,8 @@ void SyncOnce()
       return;
    string calendar = CalendarJson();
    string body = "{\"account\":" + AccountJson() + ",\"positions\":[" + PositionsJson()
-                 + "],\"deals\":[" + DealsJson() + "],\"calendar\":[" + calendar + "]}";
+                 + "],\"deals\":[" + DealsJson() + "],\"calendar\":[" + calendar
+                 + "],\"candles\":[" + CandlesJson() + "]}";
    string reply = "";
    if(Post(body, reply))
      {

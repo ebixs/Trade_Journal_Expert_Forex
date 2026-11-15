@@ -4,3 +4,6 @@ This software, its source code, artwork and documentation are proprietary.
 The repository is public for viewing only. No permission is granted to copy,
 modify, distribute, sublicense, sell or use any part of it without prior
 written permission from the copyright holder.
+
+Third-party code: the folder app/kronos_model contains Kronos by ShiYu, used under
+the MIT licence included in that folder. Those files are not covered by the notice above.

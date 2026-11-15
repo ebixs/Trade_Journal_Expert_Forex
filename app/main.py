@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, analytics, backup, db, feeds, gitinfo, markets
+from . import ai, analytics, backup, db, feeds, forecast, gitinfo, markets
 from .ingest import SyncIn, apply_sync
 
 STATIC = Path(__file__).parent / "static"
@@ -60,6 +60,18 @@ class PastedReport(BaseModel):
     body: str = Field(min_length=20, max_length=30000)
 
 
+class KronosIn(BaseModel):
+    enabled: bool = False
+    symbols: list[str] = Field(default_factory=list, max_length=6)
+    timeframe: str = Field("H1", pattern="^(M15|H1|H4)$")
+    horizon: int = Field(12, ge=1, le=48)
+    model: str = Field("small", pattern="^(mini|small|base)$")
+    samples: int = Field(8, ge=1, le=20)
+    hf_endpoint: str = Field("", max_length=200, pattern="^(https?://[^\\s]*)?$")
+    model_dir: str = Field("", max_length=500)
+    tokenizer_dir: str = Field("", max_length=500)
+
+
 class SettingsIn(BaseModel):
     timezone: Optional[str] = None
     theme: Optional[ThemeIn] = None
@@ -69,6 +81,7 @@ class SettingsIn(BaseModel):
     feeds: Optional[list[str]] = Field(None, max_length=30)
     proxy: Optional[str] = Field(None, max_length=200, pattern="^(https?://.*)?$")
     backup_dir: Optional[str] = Field(None, max_length=500)
+    kronos: Optional[KronosIn] = None
 
 
 def create_app(db_path=None, demo=False, background=False) -> FastAPI:
@@ -83,13 +96,17 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
             worker = feeds.Worker(lambda: db.connect(path), periodic)
             worker.start()
             _app.state.worker = worker
+            _app.state.kronos.start()
         yield
-        if worker:
-            worker.stop_event.set()
-            worker.wake.set()
+        for job in (worker, _app.state.kronos):
+            if job and job.is_alive():
+                job.stop_event.set()
+                job.wake.set()
 
     app = FastAPI(title="Trade Journal", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.worker = None
+    installer = forecast.Installer(Path(path).parent)
+    app.state.kronos = forecast.Scheduler(lambda: db.connect(path), installer)
 
     @app.middleware("http")
     async def always_revalidate(request: Request, call_next):
@@ -152,6 +169,9 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
         lines = ["OK", f"CURSOR|{cursor}"]
         for alert_id, level, text in alerts + analytics.build_alerts(trades, positions, settings["rules"], tz, now):
             lines.append(f"ALERT|{alert_id}|{level}|{text}")
+        lines += forecast.candle_requests(conn) + forecast.chart_lines(conn)
+        if msg.candles:
+            app.state.kronos.wake.set()
         return "\n".join(lines) + "\n"
 
     @app.get("/api/version")
@@ -262,6 +282,11 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
             db.put_setting(conn, "proxy", body.proxy)
         if body.backup_dir is not None:
             db.put_setting(conn, "backup_dir", body.backup_dir.strip())
+        if body.kronos is not None:
+            config = body.kronos.model_dump()
+            config["symbols"] = list(dict.fromkeys(s.strip() for s in config["symbols"] if s.strip()))
+            db.put_setting(conn, "kronos", config)
+            app.state.kronos.wake.set()
         return {"saved": True}
 
     def coach_inputs():
@@ -269,7 +294,16 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
         notes = {(r["account_id"], r["position_id"]): dict(r) for r in conn.execute("SELECT * FROM notes")}
         overview_ = analytics.build_overview(trades_, zone(), currency(""))
         overview_["currency"] = currency("")
+        overview_["kronos"] = kronos_summary(trades_)
         return overview_, trades_, notes
+
+    def kronos_summary(trades_) -> dict:
+        config = forecast.settings(conn)
+        cards = {s: forecast.scorecard(forecast.evaluate(conn, s, config["timeframe"])) for s in config["symbols"]}
+        marked = forecast.align_trades(conn, trades_)
+        groups = [("با جهت Kronos", [t for t in marked if t["with_kronos"]]),
+                  ("خلاف جهت Kronos", [t for t in marked if not t["with_kronos"]])]
+        return {"scorecards": cards, "alignment": [{"name": n, **analytics.group_stats(g)} for n, g in groups]}
 
     def periodic(_worker_conn):
         backup.run_if_due(conn, db.get_settings(conn))
@@ -284,6 +318,36 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
         done = last[0]["closed_trades"] if last else 0
         if overview_["summary"]["count"] - done >= every:
             ai.run_coach(conn, overview_, trades_, notes)
+
+    @app.get("/api/kronos")
+    def kronos_state(symbol: str = ""):
+        config = forecast.settings(conn)
+        symbol = symbol or (config["symbols"][0] if config["symbols"] else "")
+        candles = forecast.load_candles(conn, symbol, config["timeframe"], 160) if symbol else []
+        rows = forecast.evaluate(conn, symbol, config["timeframe"]) if symbol else []
+        traded = sorted({r["symbol"] for r in conn.execute("SELECT DISTINCT symbol FROM deals WHERE symbol!=''")})
+        return {
+            "config": config, "symbol": symbol, "installed": forecast.installed() or demo,
+            "installing": installer.running, "install_log": installer.log_tail(), "install_error": installer.error,
+            "busy": app.state.kronos.busy, "last_error": app.state.kronos.last_error, "demo": demo,
+            "candles": [{k: c[k] for k in ("time_utc", "open", "high", "low", "close")} for c in candles],
+            "latest": forecast.latest(conn, symbol, config["timeframe"]) if symbol else None,
+            "recent": list(reversed(rows))[:15], "summary": kronos_summary(load()),
+            "symbols_known": sorted(set(traded) | set(config["symbols"])),
+            "candle_counts": {s: conn.execute("SELECT COUNT(*) FROM candles WHERE symbol=? AND tf=?",
+                                              (s, config["timeframe"])).fetchone()[0] for s in config["symbols"]},
+        }
+
+    @app.post("/api/kronos/install", dependencies=[Depends(require_json)])
+    def kronos_install():
+        if demo:
+            raise HTTPException(409, "در حالت نمونه نصب انجام نمی‌شود.")
+        return {"started": installer.start(db.get_settings(conn).get("proxy", ""))}
+
+    @app.post("/api/kronos/run", dependencies=[Depends(require_json)])
+    def kronos_run():
+        app.state.kronos.wake.set()
+        return {"started": app.state.kronos.is_alive()}
 
     @app.get("/api/news/{market}")
     def news(market: str):

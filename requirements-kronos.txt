@@ -1,0 +1,8 @@
+# Installed into the separate .venv-kronos environment, never into the main one.
+torch>=2.1
+numpy
+pandas
+einops==0.8.1
+huggingface_hub==0.33.1
+safetensors==0.6.2
+tqdm
