@@ -704,3 +704,14 @@ def test_event_guide_before_and_after_release():
     fed = markets.event_guide({"title": "FOMC Statement", "currency": "USD"})
     assert "سخت‌گیرانه" in fed["when"]
     assert markets.event_guide({"title": "CPI m/m", "currency": "EUR"}) == {}
+
+
+def test_daily_results_use_close_day_in_journal_zone():
+    tz = ZoneInfo("Asia/Tehran")
+    # 21:00 UTC is 00:30 next day in Tehran, so these two trades land on different days.
+    late = {"closed": True, "close_time": 1765227600, "net": -10.0}   # 2025-12-08 21:00 UTC
+    early = {"closed": True, "close_time": 1765224000, "net": 25.5}   # 2025-12-08 20:00 UTC
+    still_open = {"closed": False, "close_time": None, "net": 0.0}
+    rows = analytics.daily_results([late, early, still_open], tz)
+    assert rows == [{"date": "2025-12-08", "net": 25.5, "count": 1, "wins": 1},
+                    {"date": "2025-12-09", "net": -10.0, "count": 1, "wins": 0}]

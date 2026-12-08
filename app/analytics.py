@@ -392,6 +392,20 @@ def strategy_profile(closed: list) -> dict | None:
     return {"style": style, "text": text, "avg_duration": fmt_duration(int(avg))}
 
 
+def daily_results(trades: list, tz: ZoneInfo) -> list:
+    """Net result per day, by the day each trade closed in the journal's time zone."""
+    daily = defaultdict(lambda: {"net": 0.0, "count": 0, "wins": 0})
+    for trade in trades:
+        if not trade["closed"]:
+            continue
+        day = datetime.fromtimestamp(trade["close_time"], tz).date()
+        daily[day]["net"] += trade["net"]
+        daily[day]["count"] += 1
+        daily[day]["wins"] += trade["net"] > 0
+    return [{"date": d.isoformat(), "net": round(v["net"], 2), "count": v["count"], "wins": v["wins"]}
+            for d, v in sorted(daily.items())]
+
+
 def build_overview(trades: list, tz: ZoneInfo, currency: str) -> dict:
     closed = [t for t in trades if t["closed"]]
     summary = group_stats(closed)
@@ -411,18 +425,12 @@ def build_overview(trades: list, tz: ZoneInfo, currency: str) -> dict:
                                [WEEKDAYS[i] for i in (5, 6, 0, 1, 2, 3, 4)]),
         "sides": _breakdown(closed, lambda t: "خرید" if t["side"] == "buy" else "فروش"),
     }
-    daily = defaultdict(lambda: {"net": 0.0, "count": 0})
-    for trade in closed:
-        day = datetime.fromtimestamp(trade["close_time"], tz).date()
-        daily[day]["net"] += trade["net"]
-        daily[day]["count"] += 1
     flags = [{"flag": k, "label": v, "count": sum(k in t["flags"] for t in closed),
               "net": round(sum(t["net"] for t in closed if k in t["flags"]), 2)}
              for k, v in FLAG_LABELS.items()]
     return {
         "summary": summary, "equity": curve, "tables": tables,
-        "daily": [{"date": d.isoformat(), "net": round(v["net"], 2), "count": v["count"]}
-                  for d, v in sorted(daily.items())],
+        "daily": daily_results(closed, tz),
         "flags": [f for f in flags if f["count"]],
         "insights": build_insights(closed, summary, tables, currency),
         "profile": strategy_profile(closed),

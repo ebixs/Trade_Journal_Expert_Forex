@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -200,9 +201,14 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
         trades = load(account, symbol, start, end)
         where, args = ("WHERE account_id=?", (account,)) if account else ("", ())
         positions = [dict(r) for r in conn.execute(f"SELECT * FROM open_positions {where}", args)]
-        data = analytics.build_overview(trades, zone(), currency(account))
+        tz = zone()
+        data = analytics.build_overview(trades, tz, currency(account))
+        everything = load(account)
+        # The calendar ignores the date range so whole months are always complete.
         data.update(positions=positions, currency=currency(account),
-                    symbols=sorted({t["symbol"] for t in load(account)}))
+                    symbols=sorted({t["symbol"] for t in everything}),
+                    calendar=analytics.daily_results([t for t in everything if not symbol or t["symbol"] == symbol], tz),
+                    today=datetime.now(tz).date().isoformat(), timezone=tz.key)
         return data
 
     @app.get("/api/trades")

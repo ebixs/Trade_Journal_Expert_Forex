@@ -184,24 +184,65 @@ addEventListener("resize", () => {
 });
 let resizeTimer;
 
-function calendar(daily) {
+// Result calendar: one Persian (Jalali) month at a time, weeks from Saturday, with a weekly total.
+// Dates are plain calendar days in the journal's time zone, worked out on the server.
+const JALALI = new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn", { timeZone: "UTC", year: "numeric", month: "numeric", day: "numeric" });
+const jparts = (d) => Object.fromEntries(JALALI.formatToParts(d).filter((p) => p.type !== "literal").map((p) => [p.type, Number(p.value)]));
+const isoDay = (d) => d.toISOString().slice(0, 10);
+const calMoney = (v, fit) => {
+  const a = Math.abs(v), d = !fit || a < 100 ? 2 : a < 1000 ? 1 : 0;
+  return `${v > 0 ? "+" : v < 0 ? "−" : ""}${a.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+};
+function calendar(o) {
+  const daily = o.calendar || o.daily;
   const map = Object.fromEntries(daily.map((d) => [d.date, d]));
-  const maxAbs = Math.max(1, ...daily.map((d) => Math.abs(d.net)));
-  const today = new Date();
-  const start = new Date(today); start.setDate(today.getDate() - 34 - ((today.getDay() + 1) % 7));
-  const head = ["ش", "ی", "د", "س", "چ", "پ", "ج"].map((d) => `<i>${d}</i>`).join("");
-  let cells = "";
-  for (let i = 0; i < 42; i++) {
-    const d = new Date(start); d.setDate(start.getDate() + i);
-    if (d > today) { cells += `<div class="day off"></div>`; continue; }
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const row = map[key];
-    const label = when(d.getTime() / 1000, { day: "numeric" });
-    if (!row) { cells += `<div class="day muted">${label}</div>`; continue; }
-    const pct = Math.round(18 + 62 * Math.sqrt(Math.abs(row.net) / maxAbs));
-    cells += `<div class="day" style="background:color-mix(in srgb,var(${row.net >= 0 ? "--up" : "--down"}) ${pct}%,var(--surface));${pct > 55 ? "color:var(--bg)" : ""}" title="${when(d.getTime() / 1000, { month: "long", day: "numeric" })}: ${row.count} معامله، ${row.net}">${label}<b>${row.net > 0 ? "+" : ""}${Math.round(row.net)}</b></div>`;
+  const today = new Date(`${o.today}T00:00:00Z`);
+  // Step back whole months from today's Jalali month.
+  let first = new Date(today);
+  first.setUTCDate(first.getUTCDate() - (jparts(first).day - 1));
+  for (let i = 0; i < (state.calBack || 0); i++) {
+    first.setUTCDate(first.getUTCDate() - 1);
+    first.setUTCDate(first.getUTCDate() - (jparts(first).day - 1));
   }
-  return `<div class="cal">${head}${cells}</div><div class="legend"><span style="--c:var(--up)">روز سودده</span><span style="--c:var(--down)">روز ضررده</span></div>`;
+  const month = jparts(first).month;
+  const title = new Intl.DateTimeFormat("fa-IR-u-ca-persian-nu-latn", { timeZone: "UTC", year: "numeric", month: "long" }).format(first);
+  const days = [];
+  for (const d = new Date(first); jparts(d).month === month; d.setUTCDate(d.getUTCDate() + 1)) days.push(new Date(d));
+  const lead = (days[0].getUTCDay() + 1) % 7; // Saturday = 0
+  const cells = [...Array(lead).fill(null), ...days];
+  while (cells.length % 7) cells.push(null);
+  const maxAbs = Math.max(1, ...days.map((d) => Math.abs(map[isoDay(d)]?.net || 0)));
+  let total = 0, green = 0, red = 0, trades = 0;
+  let rows = "";
+  for (let w = 0; w < cells.length; w += 7) {
+    let week = 0, weekTrades = 0;
+    for (const d of cells.slice(w, w + 7)) {
+      if (!d) { rows += `<div class="day off"></div>`; continue; }
+      const key = isoDay(d), row = map[key], n = jparts(d).day;
+      const cls = ["day", key === o.today ? "today" : "", d > today ? "future" : ""].filter(Boolean).join(" ");
+      if (!row) { rows += `<div class="${cls}"><span class="n">${n}</span></div>`; continue; }
+      week += row.net; weekTrades += row.count; total += row.net; trades += row.count;
+      row.net > 0 ? green++ : row.net < 0 && red++;
+      const tone = row.net > 0 ? "up" : row.net < 0 ? "down" : "flat";
+      const strength = Math.round(14 + 26 * Math.sqrt(Math.abs(row.net) / maxAbs));
+      rows += `<div class="${cls} has ${tone}" style="--k:${strength}%" title="${esc(`${n} ${title}: ${row.count} معامله، ${row.wins} برد، نتیجه ${calMoney(row.net)}`)}"><span class="n">${n}</span><b>${calMoney(row.net, true)}</b><small>${row.count} معامله</small></div>`;
+    }
+    rows += `<div class="wk ${week > 0 ? "up" : week < 0 ? "down" : ""}">${weekTrades ? `<b>${calMoney(week)}</b><small>${weekTrades} معامله</small>` : ""}</div>`;
+  }
+  const head = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "هفته"].map((d) => `<i><span class="l">${d}</span><span class="s">${d === "هفته" ? d : d[0]}</span></i>`).join("");
+  const sum = trades
+    ? `<span>جمع ماه <b class="${total > 0 ? "up" : total < 0 ? "down" : ""}">${calMoney(total)}</b></span><span>${green} روز سود، ${red} روز ضرر، ${trades} معامله</span>`
+    : `<span class="muted">در این ماه معامله‌ای بسته نشده.</span>`;
+  return `<div class="cal-top"><button class="btn quiet" data-cal="1" aria-label="ماه قبل">→ قبلی</button><h3>${esc(title)}</h3><button class="btn quiet" data-cal="-1" aria-label="ماه بعد" ${state.calBack ? "" : "disabled"}>بعدی ←</button></div>
+    <div class="cal-sum">${sum}</div>
+    <div class="cal">${head}${rows}</div>
+    <p class="caution">روزها بر اساس زمان بسته شدن معامله و ساعت ${esc(o.timezone || state.settings.timezone)} است، نتیجه خالص با کارمزد و سواپ. بازه زمانی بالای صفحه روی تقویم اثر ندارد.</p>`;
+}
+function bindCalendar(o) {
+  document.querySelectorAll("[data-cal]").forEach((b) => b.addEventListener("click", () => {
+    state.calBack = Math.max(0, (state.calBack || 0) + Number(b.dataset.cal));
+    const box = $("#calbox"); box.innerHTML = calendar(o); bindCalendar(o);
+  }));
 }
 
 const insightList = (items) => items.map((i) => `<div class="note ${esc(i.level)}"><h3><span class="mark"></span>${esc(i.title)}</h3><p>${esc(i.evidence)}</p><p class="do">${esc(i.advice)}</p></div>`).join("");
@@ -248,9 +289,10 @@ async function viewOverview() {
     ${open}
     <div class="cols">
       <section class="block"><h2>چه کار می‌کنی و چه کار کنی</h2>${profile}${insightList(o.insights)}</section>
-      <section class="block"><h2>تقویم نتیجه</h2>${calendar(o.daily)}</section>
+      <section class="block"><h2>تقویم نتیجه</h2><div id="calbox">${calendar(o)}</div></section>
     </div>`;
   bindChart();
+  bindCalendar(o);
   heroEffect();
 }
 
