@@ -539,10 +539,16 @@ const countdown = (t) => {
   if (m < 1440) return `${Math.floor(m / 60)} ساعت دیگر`;
   return `${Math.floor(m / 1440)} روز دیگر`;
 };
+const MOVE = { up: ["صعودی", "up"], down: ["نزولی", "down"], mixed: ["نامشخص", "muted"] };
+function guideLine(g) {
+  if (!g || !g.when) return "";
+  const moves = (g.moves || []).map(([name, fx]) => `<b class="${MOVE[fx][1]}">${esc(name)} ${MOVE[fx][0]}</b>`).join("، ");
+  return `<span class="guide">${esc(g.when)}${moves ? `: ${moves}` : ""}</span>`;
+}
 function eventRow(e, past) {
   const fx = EFFECT[e.effect];
   const figs = [e.actual != null && `واقعی \u2066${e.actual}\u2069`, e.forecast != null && `پیش‌بینی \u2066${e.forecast}\u2069`, e.previous != null && `قبلی \u2066${e.previous}\u2069`].filter(Boolean).join("، ");
-  return `<div class="ev"><span class="when">${past ? stamp(e.time_utc) : countdown(e.time_utc)}</span><span><i class="imp ${esc(e.impact)}" title="${e.impact === "high" ? "اثر زیاد" : "اثر متوسط"}"></i>${esc(e.currency)} ${esc(e.title)}</span><span class="${fx ? fx[1] : "muted"}">${fx ? fx[0] : ""}</span>${figs ? `<span class="fig">${esc(figs)}</span>` : ""}</div>`;
+  return `<div class="ev"><span class="when">${past ? stamp(e.time_utc) : countdown(e.time_utc)}</span><span><i class="imp ${esc(e.impact)}" title="${e.impact === "high" ? "اثر زیاد" : "اثر متوسط"}"></i><bdi>${esc(e.currency)} ${esc(e.title)}</bdi>${e.fa ? `<span class="fa">${esc(e.fa)}</span>` : ""}</span><span class="${fx ? fx[1] : "muted"}">${fx ? fx[0] : ""}</span>${guideLine(e.guide)}${figs ? `<span class="fig">${esc(figs)}</span>` : ""}</div>`;
 }
 function ago(t) {
   const m = Math.round((Date.now() / 1000 - t) / 60);
@@ -571,7 +577,7 @@ async function viewNews() {
         <p style="margin-top:10px">${d.ai_ready ? `<button class="btn" id="brief">ساخت جمع‌بندی ${esc(d.name)}</button>` : `<button class="btn quiet" onclick="go('sources')">تنظیم هوش مصنوعی</button>`}</p>
         ${pastePanel("brief", state.market, `/api/prompt/brief/${state.market}`)}
       </section>
-      <section class="block"><h2>رویدادهای پیش رو</h2>${d.upcoming.map((e) => eventRow(e, false)).join("") || `<p class="muted">رویداد مهمی ثبت نشده.</p>`}</section>
+      <section class="block"><h2>رویدادهای پیش رو</h2>${d.upcoming.map((e) => eventRow(e, false)).join("") || `<p class="muted">رویداد مهمی ثبت نشده.</p>`}${d.upcoming.length ? `<p class="caution">جهت‌ها واکنش معمول بازار است، نه سیگنال معامله.</p>` : ""}</section>
     </div>
     <div class="cols">
       <section class="block"><h2>سرخط‌ها</h2>${d.news.map((n) => `<div class="head"><a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a><small>${esc(n.source)}، ${ago(n.published_utc)}</small></div>`).join("") || `<p class="muted">سرخطی برای این بازار نیامده.</p>`}</section>

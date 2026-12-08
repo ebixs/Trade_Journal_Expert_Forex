@@ -230,7 +230,7 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
             "timeline": analytics.timeline(deals, events, trade, tz),
             "note": dict(note) if note else {"setup": "", "emotion": "", "rating": None, "note": ""},
             "labels": analytics.FLAG_LABELS, "currency": currency(account_id),
-            "events": markets.events_during(trade, markets.load_events(conn, 0, 2**40)),
+            "events": [markets.describe_event(e, "XAUUSD") for e in markets.events_during(trade, markets.load_events(conn, 0, 2**40))],
         }
 
     @app.put("/api/notes/{account_id}/{position_id}", dependencies=[Depends(require_json)])

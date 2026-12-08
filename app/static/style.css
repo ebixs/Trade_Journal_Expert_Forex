@@ -138,6 +138,9 @@ code{direction:ltr;unicode-bidi:isolate;background:var(--surface);border-radius:
 .ev{display:grid;grid-template-columns:128px minmax(0,1fr) auto;gap:4px 12px;padding:var(--cell) 0;border-bottom:1px solid var(--grid);align-items:baseline}
 .ev .fig{font-size:.86rem;color:var(--muted);grid-column:2/-1}
 .ev .when{font-size:.86rem;color:var(--muted)}
+.ev .fa{display:block;font-size:.92rem;margin-top:2px}
+.ev .guide{font-size:.86rem;grid-column:2/-1}
+.ev .guide b{font-weight:600}
 .imp{display:inline-block;width:8px;height:8px;border-radius:50%;margin-inline-end:6px;background:var(--muted)}
 .imp.high{background:var(--down)}.imp.medium{background:var(--warn)}
 .head{padding:var(--cell) 0;border-bottom:1px solid var(--grid)}

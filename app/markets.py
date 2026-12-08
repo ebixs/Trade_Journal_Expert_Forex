@@ -22,19 +22,110 @@ MARKETS = {
 }
 
 UP, DOWN, MIXED = "up", "down", "mixed"
-# Reaction when a figure comes in above forecast, per kind of event.
+# Reaction when a figure comes in above forecast, per kind of event. First match wins, so order matters.
+# "tone" kinds have no figure: the reaction follows a hawkish (tighter policy) message instead.
 KINDS = [
+    ("fed_talk", r"statement|press.conference|projections|minutes|speaks|speech|testif|beige.book",
+     {"USD": UP, "US30": DOWN, "NAS100": DOWN, "XAUUSD": DOWN}),
     ("inflation", r"cpi|ppi|pce|inflation|consumer.price|producer.price|average.hourly|wage",
      {"USD": UP, "US30": DOWN, "NAS100": DOWN, "XAUUSD": DOWN}),
-    ("rates", r"federal.funds|fed.interest|fomc|interest.rate|rate.decision",
+    ("rates", r"federal.funds|fed.interest|fomc|interest.rate|rate.decision|bank.rate|refinancing",
      {"USD": UP, "US30": DOWN, "NAS100": DOWN, "XAUUSD": DOWN}),
+    ("auction", r"auction",
+     {"USD": UP, "US30": DOWN, "NAS100": DOWN, "XAUUSD": DOWN}),
+    ("energy_report", r"energy.outlook|opec|iea",
+     {"USOIL": MIXED}),
+    ("energy", r"crude|cushing|gasoline|distillate|natural.gas|oil.inventor",
+     {"USOIL": DOWN}),
     ("jobs_bad", r"unemployment|jobless|initial.claims|continuing.claims",
      {"USD": DOWN, "US30": MIXED, "NAS100": MIXED, "XAUUSD": UP}),
-    ("growth", r"non.?farm|payroll|adp|gdp|retail.sales|ism|pmi|durable|consumer.confidence|consumer.sentiment|industrial",
+    ("housing", r"home.sales|housing|building.permits|home.price|mortgage",
+     {"USD": UP, "US30": UP, "NAS100": UP, "XAUUSD": DOWN}),
+    ("growth", r"non.?farm|payroll|adp|gdp|retail.sales|ism|pmi|durable|consumer.confidence|consumer.sentiment|industrial|jolts|job.openings|empire|philly|philadelphia",
      {"USD": UP, "US30": UP, "NAS100": UP, "XAUUSD": DOWN}),
 ]
-KIND_LABEL = {"inflation": "تورم", "rates": "نرخ بهره", "jobs_bad": "بازار کار", "growth": "رشد و اشتغال"}
+TONE_KINDS = {"fed_talk", "energy_report"}
+KIND_LABEL = {"fed_talk": "سیاست پولی", "inflation": "تورم", "rates": "نرخ بهره", "auction": "اوراق خزانه",
+              "energy_report": "انرژی", "energy": "انرژی", "jobs_bad": "بازار کار", "housing": "مسکن",
+              "growth": "رشد و اشتغال"}
 FAR = {"up": "صعودی", "down": "نزولی", "mixed": "نامشخص"}
+ASSET_FA = [("USD", "دلار"), ("XAUUSD", "طلا"), ("US30", "داوجونز"), ("USOIL", "نفت")]
+
+# Persian names for calendar titles. First match wins; the suffixes below are added after.
+TITLE_FA = [
+    (r"core pce", "تورم هزینه‌های مصرفی هسته (PCE هسته)"),
+    (r"pce", "تورم هزینه‌های مصرفی (PCE)"),
+    (r"core cpi", "تورم مصرف‌کننده هسته (CPI هسته)"),
+    (r"cpi|consumer price", "تورم مصرف‌کننده (CPI)"),
+    (r"core ppi", "تورم تولیدکننده هسته (PPI هسته)"),
+    (r"ppi|producer price", "تورم تولیدکننده (PPI)"),
+    (r"inflation expectations", "انتظارات تورمی"),
+    (r"average hourly earnings", "میانگین دستمزد ساعتی"),
+    (r"non.?farm|nfp", "اشتغال غیرکشاورزی (NFP)"),
+    (r"adp", "اشتغال بخش خصوصی (ADP)"),
+    (r"unemployment rate", "نرخ بیکاری"),
+    (r"unemployment claims|jobless claims|initial claims", "درخواست‌های بیمه بیکاری"),
+    (r"continuing claims", "درخواست‌های مستمر بیمه بیکاری"),
+    (r"jolts|job openings", "فرصت‌های شغلی (JOLTS)"),
+    (r"gdp", "تولید ناخالص داخلی (GDP)"),
+    (r"core retail sales", "خرده‌فروشی هسته"),
+    (r"retail sales", "خرده‌فروشی"),
+    (r"ism manufacturing", "شاخص تولیدی ISM"),
+    (r"ism services|ism non", "شاخص خدمات ISM"),
+    (r"manufacturing pmi", "شاخص مدیران خرید تولیدی (PMI)"),
+    (r"services pmi", "شاخص مدیران خرید خدمات (PMI)"),
+    (r"pmi", "شاخص مدیران خرید (PMI)"),
+    (r"core durable", "سفارش کالاهای بادوام هسته"),
+    (r"durable goods", "سفارش کالاهای بادوام"),
+    (r"industrial production", "تولید صنعتی"),
+    (r"empire state", "شاخص تولیدی نیویورک"),
+    (r"philly|philadelphia", "شاخص تولیدی فیلادلفیا"),
+    (r"consumer confidence", "اعتماد مصرف‌کننده"),
+    (r"consumer sentiment", "احساسات مصرف‌کننده میشیگان"),
+    (r"trade balance", "تراز تجاری"),
+    (r"fomc statement", "بیانیه فدرال رزرو"),
+    (r"fomc economic projections|economic projections", "پیش‌بینی‌های اقتصادی فدرال رزرو"),
+    (r"fomc press conference|press conference", "کنفرانس خبری رئیس فدرال رزرو"),
+    (r"fomc meeting minutes|minutes", "صورتجلسه فدرال رزرو"),
+    (r"beige book", "کتاب بژ فدرال رزرو"),
+    (r"fed chair|powell", "سخنرانی رئیس فدرال رزرو"),
+    (r"fomc member|fed .*speaks", "سخنرانی عضو فدرال رزرو"),
+    (r"testif", "شهادت در کنگره"),
+    (r"speaks|speech", "سخنرانی"),
+    (r"federal funds|fed interest rate|interest rate decision", "تصمیم نرخ بهره فدرال رزرو"),
+    (r"main refinancing|ecb", "تصمیم نرخ بهره بانک مرکزی اروپا"),
+    (r"official bank rate|boe", "تصمیم نرخ بهره بانک انگلستان"),
+    (r"existing home sales", "فروش خانه‌های موجود"),
+    (r"new home sales", "فروش خانه‌های نوساز"),
+    (r"pending home sales", "فروش خانه‌های در انتظار"),
+    (r"building permits", "مجوزهای ساخت"),
+    (r"housing starts", "شروع ساخت مسکن"),
+    (r"cushing", "تغییر ذخایر نفت کاشینگ"),
+    (r"crude", "تغییر ذخایر نفت خام آمریکا (EIA)"),
+    (r"natural gas", "ذخایر گاز طبیعی"),
+    (r"energy outlook", "چشم‌انداز کوتاه‌مدت انرژی (EIA)"),
+    (r"opec", "گزارش اوپک"),
+]
+SUFFIX_FA = [(r"\bm/m\b", "ماهانه"), (r"\by/y\b", "سالانه"), (r"\bq/q\b", "فصلی"),
+             (r"\bprelim", "اولیه"), (r"\bflash\b", "مقدماتی"), (r"\bfinal\b|\brevised\b", "نهایی")]
+FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def title_fa(title: str) -> str:
+    """Persian name for a calendar event, or '' when it is not one we know."""
+    text = title.lower()
+    auction = re.search(r"(\d+)[- ]?(y|yr|year|m|month|w|week)\w*\s+(note|bond|bill)?\s*auction", text)
+    if auction:
+        unit = {"y": "ساله", "m": "ماهه", "w": "هفته‌ای"}[auction.group(2)[0]]
+        name = f"حراج اوراق {auction.group(1)} {unit} خزانه"
+    elif "auction" in text:
+        name = "حراج اوراق خزانه"
+    else:
+        name = next((fa for pattern, fa in TITLE_FA if re.search(pattern, text)), "")
+    if not name:
+        return ""
+    extra = [fa for pattern, fa in SUFFIX_FA if re.search(pattern, text)]
+    return " ".join([name, *extra]).translate(FA_DIGITS)
 
 
 def classify(title: str, code: str = "") -> tuple:
@@ -127,10 +218,43 @@ def events_during(trade: dict, events: list) -> list:
     return [e for e in events if e["currency"] in currencies and start <= e["time_utc"] <= end]
 
 
+def event_guide(row: dict) -> dict:
+    """Short Persian line on the usual reaction, for the dashboard.
+
+    Before release: what a figure above forecast (or a hawkish tone) usually does.
+    After release: what this surprise usually does. Never a forecast of price.
+    """
+    kind, effects = classify(row["title"], row.get("code", ""))
+    if kind is None or row.get("currency") != "USD":
+        return {}
+    side = surprise(row)
+    if kind in TONE_KINDS:
+        when = "اگر لحن سخت‌گیرانه باشد" if kind == "fed_talk" else "بسته به محتوای گزارش"
+        flip = False
+    elif side == "inline":
+        return {"when": "مطابق پیش‌بینی آمد، معمولاً اثر کمی دارد", "moves": []}
+    elif side in ("above", "below"):
+        when = "بالاتر از پیش‌بینی آمد" if side == "above" else "پایین‌تر از پیش‌بینی آمد"
+        flip = side == "below"
+    else:
+        when = "اگر بازده حراج بالا باشد" if kind == "auction" else "اگر بالاتر از پیش‌بینی بیاید"
+        flip = False
+    moves = []
+    for key, name in ASSET_FA:
+        effect = effects.get(key)
+        if effect is None:
+            continue
+        if flip and effect != MIXED:
+            effect = DOWN if effect == UP else UP
+        moves.append([name, effect])
+    return {"when": when, "moves": moves}
+
+
 def describe_event(row: dict, market: str) -> dict:
     kind, _ = classify(row["title"], row.get("code", ""))
     effect = event_effect(row, market)
-    return {**row, "kind": KIND_LABEL.get(kind, ""), "surprise": surprise(row), "effect": effect}
+    return {**row, "kind": KIND_LABEL.get(kind, ""), "surprise": surprise(row), "effect": effect,
+            "fa": title_fa(row["title"]), "guide": event_guide(row)}
 
 
 def rule_brief(conn, market: str, now=None) -> dict:

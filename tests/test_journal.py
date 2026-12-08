@@ -683,3 +683,24 @@ def test_build_job_uses_local_folders_when_given():
 def test_apple_silicon_gets_a_native_python(monkeypatch):
     monkeypatch.setattr(forecast, "apple_silicon", lambda: True)
     assert forecast.python_request() == "cpython-3.12-macos-aarch64-none"
+
+
+def test_event_titles_get_persian_names():
+    assert markets.title_fa("Core CPI m/m") == "تورم مصرف‌کننده هسته (CPI هسته) ماهانه"
+    assert markets.title_fa("10-Year Note Auction") == "حراج اوراق ۱۰ ساله خزانه"
+    assert markets.title_fa("EIA Cushing Crude Oil Stocks Change") == "تغییر ذخایر نفت کاشینگ"
+    assert markets.title_fa("FOMC Press Conference") == "کنفرانس خبری رئیس فدرال رزرو"
+    assert markets.title_fa("Something Unknown") == ""
+
+
+def test_event_guide_before_and_after_release():
+    upcoming = markets.event_guide({"title": "CPI m/m", "currency": "USD", "actual": None, "forecast": "0.3%"})
+    assert upcoming["when"].startswith("اگر بالاتر")
+    assert dict(upcoming["moves"]) == {"دلار": "up", "طلا": "down", "داوجونز": "down"}
+    below = markets.event_guide({"title": "CPI m/m", "currency": "USD", "actual": "0.1%", "forecast": "0.3%"})
+    assert dict(below["moves"])["طلا"] == "up"
+    oil = markets.event_guide({"title": "EIA Crude Oil Stocks Change", "currency": "USD"})
+    assert oil["moves"] == [["نفت", "down"]]
+    fed = markets.event_guide({"title": "FOMC Statement", "currency": "USD"})
+    assert "سخت‌گیرانه" in fed["when"]
+    assert markets.event_guide({"title": "CPI m/m", "currency": "EUR"}) == {}
