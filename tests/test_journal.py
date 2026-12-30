@@ -659,3 +659,84 @@ def test_daily_results_use_close_day_in_journal_zone():
     rows = analytics.daily_results([late, early, still_open], tz)
     assert rows == [{"date": "2025-12-08", "net": 25.5, "count": 1, "wins": 1},
                     {"date": "2025-12-09", "net": -10.0, "count": 1, "wins": 0}]
+
+
+# --- Setups and master scores --------------------------------------------------
+from app import masters, setups  # noqa: E402
+
+
+def m15(closes, start=1_790_000_000, spread=1.0):
+    return [{"time_utc": start + i * 900, "open": c, "high": c + spread, "low": c - spread, "close": c}
+            for i, c in enumerate(closes)]
+
+
+def test_setups_are_guessed_from_trend_and_range():
+    rising = setups.context(m15([100 + i for i in range(40)]))
+    assert rising["trend"] == "up" and rising["high"] == 140
+    assert setups.classify("buy", 140.0, rising)[0] == "breakout"
+    assert setups.classify("buy", 133.0, rising)[0] == "pullback"
+    assert setups.classify("sell", 135.0, rising)[0] == "reversal"
+    flat = setups.context(m15([100 + (i % 2) * 6 for i in range(40)]))
+    assert flat["trend"] == "range"
+    assert setups.classify("buy", 100.0, flat)[0] == "range_fade"
+    assert setups.classify("sell", 103.0, flat)[0] == "other"
+    assert setups.context(m15([1] * 10)) is None
+
+
+def test_manual_setup_wins_and_only_earlier_bars_are_used():
+    bars = m15([100 + i for i in range(40)])
+    trade = {"account_id": "A", "position_id": "1", "symbol": "XAUUSD", "side": "buy",
+             "entry_price": 140.0, "open_time": bars[-1]["time_utc"] + 900}
+    later = {**trade, "position_id": "2", "open_time": bars[10]["time_utc"]}
+    rows = [trade, dict(trade, position_id="3"), later]
+    setups.attach(rows, {"XAUUSD": bars}, {("A", "3"): {"setup": "second_entry"}})
+    assert rows[0]["setup"] == "breakout" and rows[0]["setup_source"] == "auto"
+    assert rows[1]["setup"] == "second_entry" and rows[1]["setup_label"] == "ورود دوم"
+    assert rows[2]["setup"] is None and rows[2]["setup_label"] == "نامعلوم"  # too few earlier bars
+
+
+def test_candles_are_requested_for_traded_symbols(conn):
+    apply_sync(conn, SyncIn(account=ACC, deals=[deal(1, 1, "buy", "in", 1, 100, NOW)]), NOW)
+    assert setups.candle_requests(conn, NOW) == ["CANDLES|XAUUSD|M15|0|5000"]
+    bars = [[NOW + i * 900, 100, 101, 99, 100.5, 3] for i in range(3)]
+    apply_sync(conn, SyncIn(account=ACC, candles=[{"symbol": "XAUUSD", "tf": "M15", "bars": bars}]), NOW)
+    assert setups.candle_requests(conn, NOW) == [f"CANDLES|XAUUSD|M15|{NOW + 1800}|5000"]
+    assert conn.execute("SELECT MIN(time_utc) FROM candles").fetchone()[0] == NOW - 7200
+
+
+def fake_trades(rs, setup="pullback", session_hour=13):
+    day = 1_790_000_000 - 1_790_000_000 % 86400
+    return [{"closed": True, "r_multiple": r, "net": r * 10, "close_time": day + i * 86400 + 3600,
+             "open_time": day + i * 86400 + session_hour * 3600, "setup": setup,
+             "setup_label": setups.SETUPS.get(setup, setup), "symbol": "XAUUSD", "side": "buy"}
+            for i, r in enumerate(rs)]
+
+
+def test_sqn_and_monte_carlo():
+    rs = [2, -1, 2, -1, 1.5, -1] * 5
+    q = masters.sqn(rs)
+    assert q["n"] == 30 and q["expectancy_r"] == 0.417 and 1.0 < q["value"] < 2.0
+    mc = masters.monte_carlo(rs, risk_pct=1, horizon=100)
+    assert mc["median_return"] > 0 and mc["p5_return"] < mc["median_return"] < mc["p95_return"]
+    assert 0 < mc["dd_median"] <= mc["dd_p95"] and len(mc["fan"]) == 51 and mc["fan"][-1]["step"] == 100
+    assert masters.monte_carlo(rs, risk_pct=1, horizon=100) == mc  # seeded, so repeatable
+    assert masters.monte_carlo(rs[:5]) is None
+
+
+def test_trader_equation_per_setup_and_circle_of_competence():
+    trades = fake_trades([2, -1] * 10, "pullback") + fake_trades([-1, -1, 1] * 6, "breakout", session_hour=3)
+    b = masters.brooks(trades)
+    rows = {r["setup"]: r for r in b["setups"]}
+    assert rows["pullback"]["equation_r"] == 0.5 and rows["pullback"]["needed_win_rate"] == 33.3
+    assert rows["breakout"]["equation_r"] < 0 and rows["breakout"]["reliable"]
+    c = masters.buffett(trades)
+    verdicts = {(x["setup"], x["session"]): x["verdict"] for x in c["combos"]}
+    assert verdicts[("پول‌بک در جهت روند", "هم‌پوشانی لندن و نیویورک")] == "inside"
+    assert verdicts[("شکست سقف یا کف", "آسیا")] == "outside"
+    assert c["outside_count"] == 18 and c["outside_net"] == -60
+
+
+def test_masters_api(client):
+    data = client.get("/api/masters?risk=1&horizon=50").json()
+    assert data["tharp"]["sqn"] is None and data["brooks"]["setups"] == [] and data["buffett"]["score"] is None
+    assert client.get("/api/masters?risk=50").status_code == 422

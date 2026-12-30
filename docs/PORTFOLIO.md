@@ -14,9 +14,10 @@ A local-first analytics product that captures MetaTrader trades automatically an
 - Implemented rule-based detection of trading behaviours and quantified the profit or loss linked to each one.
 - Combined economic calendars and RSS news into per-market fundamentals with surprise analysis and source health tracking.
 - Built a profit withdrawal rule that measures growth from a resetting base, separates deposits from trading growth and matches broker withdrawals to the rule.
+- Built a scoring page with Van Tharp's SQN and a seeded Monte Carlo of drawdowns, a per-setup trader's equation, and a circle-of-competence map; setups are classified from M15 trend and range context.
 - Integrated a configurable LLM coach that uses structured statistics and removes account identity before sending data.
 - Delivered Persian right-to-left dashboards with eight themes, self-updating desktop launchers and automated backups.
-- Wrote 74 automated tests and reproduced a concurrency failure under load before fixing it with per-thread database connections.
+- Wrote 80 automated tests and reproduced a concurrency failure under load before fixing it with per-thread database connections.
 
 ## The problem
 

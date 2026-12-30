@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, analytics, backup, db, feeds, gitinfo, growth, markets
+from . import ai, analytics, backup, db, feeds, gitinfo, growth, markets, masters, setups
 from .ingest import SyncIn, apply_sync
 
 STATIC = Path(__file__).parent / "static"
@@ -134,6 +134,8 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
                                         ZoneInfo(settings["timezone"]))
         calendar = markets.load_events(conn, 0, 2**40, ("high",))
         markets.flag_news_trades(trades, calendar)
+        notes = {(r["account_id"], r["position_id"]): dict(r) for r in conn.execute("SELECT * FROM notes")}
+        setups.attach(trades, setups.load_candles(conn, {t["symbol"] for t in trades}), notes)
         keep = lambda t: ((not symbol or t["symbol"] == symbol)
                           and (start is None or t["open_time"] >= start)
                           and (end is None or t["open_time"] < end))
@@ -160,6 +162,7 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
         lines = ["OK", f"CURSOR|{cursor}"]
         for alert_id, level, text in alerts + analytics.build_alerts(trades, positions, settings["rules"], tz, now):
             lines.append(f"ALERT|{alert_id}|{level}|{text}")
+        lines += setups.candle_requests(conn, now)
         plan = growth_plan(account_id, settings, now)
         if plan and plan["reached"]:
             lines.append(f"ALERT|growth-{plan['base_time']}|warn|Account is up {plan['growth_pct']:.1f}%. "
@@ -227,6 +230,7 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
             "timeline": analytics.timeline(deals, events, trade, tz),
             "note": dict(note) if note else {"setup": "", "emotion": "", "rating": None, "note": ""},
             "labels": analytics.FLAG_LABELS, "currency": currency(account_id),
+            "setups": setups.SETUPS, "setup_hints": setups.AUTO_HINT,
             "events": [markets.describe_event(e, "XAUUSD") for e in markets.events_during(trade, markets.load_events(conn, 0, 2**40))],
         }
 
@@ -327,6 +331,13 @@ def create_app(db_path=None, demo=False, background=False) -> FastAPI:
             plans.append({"account": acc["id"], "login": acc["login"], "broker": acc["broker"],
                           "currency": acc["currency"], "equity": acc["equity"], "open_positions": open_count, **plan})
         return {"settings": settings["withdrawal"], "accounts": plans}
+
+    @app.get("/api/masters")
+    def masters_state(account: str = "", risk: float = Query(1.0, gt=0, le=10),
+                      horizon: int = Query(100, ge=20, le=500)):
+        target = db.get_settings(conn)["withdrawal"]["target_pct"]
+        data = masters.build(load(account), risk, horizon, target)
+        return {**data, "currency": currency(account), "hints": setups.AUTO_HINT}
 
     @app.get("/api/news/{market}")
     def news(market: str):

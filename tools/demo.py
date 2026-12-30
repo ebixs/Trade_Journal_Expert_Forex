@@ -78,6 +78,22 @@ def _with_balance(deals, first_time):
     return extra, round(balance, 2)
 
 
+def _seed_candles(conn, now, rng):
+    """M15 random walks around each sample symbol, so setups can be guessed."""
+    step = 900
+    start = (now // step) * step - 80 * 86400
+    for symbol, (base, _contract, span) in SYMBOLS.items():
+        price, rows = base, []
+        for t in range(start, now - step, step):
+            o = price
+            c = o + rng.gauss(0, span / 5) + (base - o) * 0.01
+            rows.append((symbol, "M15", t, t + OFFSET, o, max(o, c) + abs(rng.gauss(0, span / 10)),
+                         min(o, c) - abs(rng.gauss(0, span / 10)), c, 50))
+            price = c
+        conn.executemany("INSERT INTO candles VALUES(?,?,?,?,?,?,?,?,?)", rows)
+    conn.commit()
+
+
 def seed(path):
     Path(path).unlink(missing_ok=True)
     for suffix in ("-wal", "-shm"):
@@ -112,4 +128,5 @@ def seed(path):
                             time=now - 2400 + OFFSET, sl=2644.0, tp=2668.0, profit=65.0)]
     apply_sync(conn, SyncIn(account=account, positions=positions), now)
     _seed_news(conn, now)
+    _seed_candles(conn, now, rng)
     conn.close()

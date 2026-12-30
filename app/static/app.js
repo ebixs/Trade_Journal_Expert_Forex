@@ -249,12 +249,12 @@ const insightList = (items) => items.map((i) => `<div class="note ${esc(i.level)
 
 function tradeRows(rows, labels) {
   return rows.map((t) => `<tr class="row" tabindex="0" data-a="${esc(t.account_id)}" data-p="${esc(t.position_id)}">
-    <td>${stamp(t.open_time)}</td><td><bdi>${esc(t.symbol)}</bdi></td><td>${SIDE[t.side]}</td><td>${plain(t.volume)}</td>
+    <td>${stamp(t.open_time)}</td><td><bdi>${esc(t.symbol)}</bdi></td><td>${SIDE[t.side]}</td><td>${t.setup ? `${esc(t.setup_label)}${t.setup_source === "auto" ? ' <small class="muted">خودکار</small>' : ""}` : '<span class="muted">–</span>'}</td><td>${plain(t.volume)}</td>
     <td>${price(t.entry_price)}</td><td>${price(t.exit_price)}</td><td>${t.closed ? money(t.net) : '<span class="muted">باز</span>'}</td>
     <td>${t.r_multiple == null ? "–" : `<span class="num">${t.r_multiple > 0 ? "+" : ""}${t.r_multiple}R</span>`}</td>
     <td>${t.flags.map((f) => `<span class="tag">${esc(labels[f])}</span>`).join("")}</td></tr>`).join("");
 }
-const tradeHead = `<tr><th>ورود</th><th>نماد</th><th>جهت</th><th>لات</th><th>قیمت ورود</th><th>قیمت خروج</th><th>خالص</th><th>R</th><th>نکته‌ها</th></tr>`;
+const tradeHead = `<tr><th>ورود</th><th>نماد</th><th>جهت</th><th>ستاپ</th><th>لات</th><th>قیمت ورود</th><th>قیمت خروج</th><th>خالص</th><th>R</th><th>نکته‌ها</th></tr>`;
 
 function bindRows() {
   document.querySelectorAll("tr.row").forEach((tr) => {
@@ -439,7 +439,7 @@ async function openTrade(account, position) {
     <h3>دقیقاً چه شد</h3><ol class="tl">${d.timeline.map((r) => `<li><small>${esc(r.label)}</small>${esc(r.text)}</li>`).join("")}</ol>
     <h3 style="margin-bottom:8px">یادداشت من</h3>
     <form id="note" class="form" style="grid-template-columns:1fr 1fr">
-      <label>ستاپ<input type="text" name="setup" maxlength="120" value="${esc(n.setup)}"></label>
+      <label>ستاپ<select name="setup"><option value="">${t.setup_auto ? `خودکار: ${esc(d.setups[t.setup_auto])}` : "خودکار (داده کندل کافی نیست)"}</option>${Object.entries(d.setups).map(([k, v]) => `<option value="${k}" ${n.setup === k ? "selected" : ""}>${esc(v)}</option>`).join("")}${n.setup && !d.setups[n.setup] ? `<option value="${esc(n.setup)}" selected>${esc(n.setup)}</option>` : ""}</select><small>${t.setup_reason ? esc(t.setup_reason) : "اگر خودکار درست نیست، از فهرست انتخاب کن"}</small></label>
       <label>حس هنگام ورود<input type="text" name="emotion" maxlength="60" value="${esc(n.emotion)}"></label>
       <label style="grid-column:1/-1">امتیاز به اجرای خودم<select name="rating"><option value="">بدون امتیاز</option>${[1, 2, 3, 4, 5].map((v) => `<option ${n.rating === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
       <label style="grid-column:1/-1">یادداشت<textarea name="note" rows="4" maxlength="5000">${esc(n.note)}</textarea></label>
@@ -515,6 +515,132 @@ async function viewGrowth() {
     try { await put("/api/settings", { withdrawal: body }); toast("قانون برداشت ذخیره شد"); render(); }
     catch { toast("ذخیره نشد. عددها را بررسی کن"); }
   });
+}
+
+const MASTERS = [
+  ["tharp", "ون تارپ", "کیفیت سیستم و شبیه‌سازی آینده"],
+  ["brooks", "ال بروکس", "معادله تریدر برای هر ستاپ"],
+  ["buffett", "وارن بافت", "دایره صلاحیت"],
+];
+const scoreText = (v) => v == null ? '<span class="muted">داده کم</span>' : `<span class="num">${v}</span><small>از ۱۰۰</small>`;
+
+function fanChart(fan) {
+  const W = Math.max(Math.min($("#view").clientWidth - 40, 900), 280), H = 220, L = 46, R = 8, T = 10, B = 22;
+  const vs = fan.flatMap((p) => [p.p5, p.p95]);
+  let lo = Math.min(0, ...vs), hi = Math.max(0, ...vs); const pad = (hi - lo || 1) * 0.06; lo -= pad; hi += pad;
+  const n = fan[fan.length - 1].step;
+  const x = (s) => L + (W - L - R) * (s / n), y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const line = (k) => fan.map((p, i) => `${i ? "L" : "M"}${x(p.step).toFixed(1)} ${y(p[k]).toFixed(1)}`).join("");
+  const band = `${line("p95")}${[...fan].reverse().map((p) => `L${x(p.step).toFixed(1)} ${y(p.p5).toFixed(1)}`).join("")}Z`;
+  const step = niceStep((hi - lo) / 4);
+  let grid = "";
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(${Math.abs(v) < step / 2 ? "--line" : "--grid"})"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" fill="var(--muted)" font-size="11">${Math.round(v)}%</text>`;
+  return `<div class="chart"><svg dir="ltr" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img" aria-label="بازه بازده شبیه‌سازی‌شده در ${n} معامله بعدی">${grid}
+    <path d="${band}" fill="var(--accent)" opacity=".16"/><path d="${line("p50")}" fill="none" stroke="var(--accent)" stroke-width="2"/>
+    <path d="${line("p5")}" fill="none" stroke="var(--down)" stroke-width="1.2" stroke-dasharray="4 3"/><path d="${line("p95")}" fill="none" stroke="var(--up)" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end" fill="var(--muted)" font-size="11">${n} معامله</text></svg>
+    <div class="legend"><span style="--c:var(--accent)">حالت میانه</span><span style="--c:var(--up)">۵٪ بهترین آینده‌ها</span><span style="--c:var(--down)">۵٪ بدترین آینده‌ها</span></div></div>`;
+}
+
+function tharpTab(d) {
+  const t = d.tharp, q = t.sqn, mc = t.monte_carlo;
+  if (!q || t.r_count < d.min_sample) return `<div class="empty"><h2>هنوز معامله کافی با حد ضرر نیست</h2><p>SQN از R هر معامله حساب می‌شود و R فقط برای معامله‌هایی که حد ضرر دارند معلوم است. الان ${plain(t.r_count)} معامله از ${plain(d.min_sample)} معامله لازم.</p></div>`;
+  return `<p class="page-sub">ون تارپ در «Trade Your Way to Financial Freedom» می‌گوید کیفیت سیستم را با نتیجه بر حسب R بسنج، نه با سود دلاری. SQN میانگین R را با پراکندگی آن مقایسه می‌کند. شبیه‌سازی مونت‌کارلو هم همین نتیجه‌ها را هزاران بار به ترتیب تصادفی می‌چیند تا ببینی آینده با همین سیستم چه بازه‌ای دارد.</p>
+  <div class="facts" style="margin-bottom:18px">
+    <div class="fact"><b>${plain(q.value)}</b><span>SQN · ${esc(q.grade)}</span></div>
+    <div class="fact"><b>${unit(q.expectancy_r, "R", 2)}</b><span>امید هر معامله</span></div>
+    <div class="fact"><b>${plain(q.n)}</b><span>معامله با R</span></div>
+    <div class="fact"><b>${plain(t.closed_count - t.r_count)}</b><span>معامله بدون حد ضرر (حساب نشده)</span></div>
+  </div>
+  <section class="block"><h2>اگر همین‌طور ادامه بدهی</h2>
+    <form class="form inline" id="mc"><label>ریسک هر معامله (٪)<input type="number" name="risk" min="0.1" max="10" step="0.1" value="${mc.risk_pct}"></label>
+      <label>تعداد معامله آینده<input type="number" name="horizon" min="20" max="500" step="10" value="${mc.horizon}"></label><div><button class="btn quiet">دوباره حساب کن</button></div></form>
+    ${fanChart(mc.fan)}
+    <div class="facts" style="margin-top:14px">
+      <div class="fact"><b>${unit(mc.median_return, "%", 1)}</b><span>بازده در حالت میانه</span></div>
+      <div class="fact"><b>${unit(mc.p5_return, "%", 1)}</b><span>بازده در بدترین ۵٪</span></div>
+      <div class="fact"><b>${unit(mc.loss_chance, "%", 1)}</b><span>احتمال ضرر در پایان</span></div>
+      <div class="fact"><b>${unit(mc.dd_median, "%", 1)}</b><span>افت معمول از قله</span></div>
+      <div class="fact"><b>${unit(mc.dd_p95, "%", 1)}</b><span>افت در بدترین ۵٪</span></div>
+      <div class="fact"><b>${plain(mc.streak_p95)}</b><span>باخت پیاپی که باید انتظارش را داشته باشی</span></div>
+      <div class="fact"><b>${unit(mc.target_chance, "%", 0)}</b><span>احتمال رسیدن به +${plain(mc.target_pct)}٪ (هدف برداشت)</span></div>
+      <div class="fact"><b>${unit(mc.ruin_chance, "%", 1)}</b><span>احتمال افت ${plain(mc.ruin_pct)}٪ یا بیشتر</span></div>
+    </div>
+    <p class="muted" style="margin-top:10px">${plain(mc.runs)} آینده ساختگی از روی ${plain(q.n)} نتیجه واقعی خودت. اگر رفتارت یا بازار عوض شود، این عددها هم عوض می‌شوند. اگر افت بدترین ۵٪ برایت قابل تحمل نیست، ریسک هر معامله را کم کن.</p>
+  </section>`;
+}
+
+function brooksTab(d) {
+  const b = d.brooks, o = b.overall;
+  const rows = b.setups.map((r) => `<tr><td>${esc(r.label)}</td><td>${plain(r.n)}</td><td>${unit(r.win_rate, "%", 0)}</td><td>${unit(r.avg_win_r, "R")}</td><td>${unit(r.avg_loss_r, "R")}</td><td>${r.needed_win_rate == null ? "–" : unit(r.needed_win_rate, "%", 0)}</td>
+    <td>${r.reliable ? `<span class="num ${r.equation_r > 0 ? "up" : "down"}">${r.equation_r > 0 ? "+" : ""}${r.equation_r}R</span>` : `<span class="num muted">${r.equation_r}R</span> <span class="muted">نمونه کم</span>`}</td></tr>`).join("");
+  const options = b.setups.filter((r) => r.n).map((r) => `<option value="${esc(r.setup)}">${esc(r.label)} (برد ${r.win_rate}٪)</option>`).join("");
+  return `<p class="page-sub">ال بروکس در کتاب‌های price action می‌گوید هر معامله باید «معادله تریدر» را برآورده کند: احتمال برد × سود از احتمال باخت × ریسک بیشتر باشد. اینجا همین معادله با نتیجه واقعی هر ستاپ تو حساب شده. عدد مثبت یعنی ستاپ امید مثبت دارد.</p>
+  ${b.setups.length ? `<section class="block" style="margin-bottom:18px"><h2>معادله هر ستاپ</h2><div class="scroll"><table><thead><tr><th>ستاپ</th><th>تعداد</th><th>برد</th><th>میانگین سود</th><th>میانگین ضرر</th><th>برد لازم</th><th>معادله</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="muted" style="margin-top:8px">کل معامله‌ها: برد ${o.win_rate}٪، معادله ${o.equation_r}R در هر معامله. «برد لازم» یعنی با همین نسبت سود به ضرر، حداقل چند درصد باید ببری تا سر به سر شوی. زیر ${plain(d.min_sample)} معامله، نتیجه هنوز قابل اتکا نیست.</p></section>` : `<div class="empty"><h2>هنوز معامله‌ای با حد ضرر نیست</h2></div>`}
+  <section class="block"><h2>قبل از ورود حساب کن</h2>
+    <form class="form" id="eq-calc">
+      <label>ستاپ<select name="setup">${options}<option value="">ستاپ دیگر (درصد برد را خودم می‌دهم)</option></select></label>
+      <label>درصد برد<input type="number" name="p" min="1" max="99" step="any" value="${b.setups[0]?.win_rate ?? 50}"><small>از آمار ستاپ پر می‌شود؛ می‌توانی عوضش کنی</small></label>
+      <label>قیمت ورود<input type="number" name="entry" step="any" required></label>
+      <label>حد ضرر<input type="number" name="sl" step="any" required></label>
+      <label>حد سود<input type="number" name="tp" step="any" required></label>
+      <div style="grid-column:1/-1"><button class="btn">حساب کن</button></div>
+    </form><div id="eq-out" style="margin-top:12px"></div></section>`;
+}
+
+function bindBrooks(d) {
+  const form = $("#eq-calc"); if (!form) return;
+  const stats = Object.fromEntries(d.brooks.setups.map((r) => [r.setup, r]));
+  form.setup.addEventListener("change", () => { const r = stats[form.setup.value]; if (r) form.p.value = r.win_rate; });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const entry = +form.entry.value, sl = +form.sl.value, tp = +form.tp.value, p = +form.p.value / 100;
+    const risk = Math.abs(entry - sl), reward = Math.abs(tp - entry);
+    const sameSide = (tp - entry) * (entry - sl) > 0;
+    if (!risk || !reward || !sameSide) { $("#eq-out").innerHTML = `<p class="down">حد ضرر و حد سود باید دو طرف قیمت ورود باشند.</p>`; return; }
+    const rr = reward / risk, value = p * rr - (1 - p), need = 1 / (1 + rr);
+    const r = stats[form.setup.value];
+    $("#eq-out").innerHTML = `<div class="goal ${value > 0 ? "reached" : ""}"><b>${value > 0 ? "معادله مثبت است" : "معادله منفی است"}: <span class="num">${value > 0 ? "+" : ""}${value.toFixed(2)}R</span> در هر معامله</b>
+      <p>نسبت سود به ریسک ${rr.toFixed(2)} است، پس برای سر به سر شدن دست‌کم ${(need * 100).toFixed(0)}٪ برد لازم است و تو با ${(p * 100).toFixed(0)}٪ حساب کردی.</p>
+      ${r && !r.reliable ? `<p class="muted">درصد برد این ستاپ از ${r.n} معامله آمده و هنوز قابل اتکا نیست.</p>` : ""}
+      ${r && r.reliable && r.avg_win_r && rr > r.avg_win_r * 1.5 ? `<p class="muted">حد سودت از میانگین سود واقعی این ستاپ (${r.avg_win_r}R) خیلی دورتر است. با حد سود دورتر معمولاً درصد برد پایین می‌آید.</p>` : ""}</div>`;
+  });
+}
+
+function buffettTab(d) {
+  const c = d.buffett, cur = d.currency ? ` ${esc(d.currency)}` : "";
+  const verdict = (v) => v === "inside" ? '<span class="up">داخل دایره</span>' : v === "outside" ? '<span class="down">بیرون دایره</span>' : '<span class="muted">نمونه کم</span>';
+  const rank = { inside: 0, outside: 1, unknown: 2 };
+  const combos = [...c.combos].sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.expectancy - a.expectancy).map((x) => `<tr><td>${esc(x.setup)}</td><td>${esc(x.session)}</td><td>${plain(x.n)}</td><td>${unit(x.win_rate, "%", 0)}</td><td>${money(x.expectancy)}</td><td>${money(x.net)}</td><td>${verdict(x.verdict)}</td></tr>`).join("");
+  const dims = c.dimensions.map((dm) => `<section class="block"><h2>${esc(dm.title)}</h2><div class="scroll"><table><thead><tr><th></th><th>تعداد</th><th>امید هر معامله</th><th></th></tr></thead><tbody>${dm.cells.map((x) => `<tr><td><bdi>${esc(x.name)}</bdi></td><td>${plain(x.n)}</td><td>${money(x.expectancy)}</td><td>${verdict(x.verdict)}</td></tr>`).join("")}</tbody></table></div></section>`).join("");
+  return `<p class="page-sub">وارن بافت می‌گوید فقط در «دایره صلاحیت» خودت کار کن، جایی که واقعاً می‌فهمی، و مهم بودن اندازه دایره نیست، دانستن مرزش مهم است. اینجا دایره تو از روی نتیجه واقعی معامله‌ها کشیده شده: ترکیب ستاپ و سشنی که دست‌کم ${plain(c.min_sample)} معامله و امید مثبت دارد داخل دایره است.</p>
+  <div class="facts" style="margin-bottom:18px">
+    <div class="fact"><b>${c.recent_known ? `${plain(c.recent_inside)} از ${plain(c.recent_known)}` : "–"}</b><span>از ${plain(c.recent)} معامله اخیر، داخل دایره</span></div>
+    <div class="fact"><b>${money(c.outside_net)}${cur}</b><span>نتیجه ${plain(c.outside_count)} معامله بیرون دایره</span></div>
+  </div>
+  <section class="block" style="margin-bottom:18px"><h2>ستاپ × سشن</h2>${combos ? `<div class="scroll"><table><thead><tr><th>ستاپ</th><th>سشن</th><th>تعداد</th><th>برد</th><th>امید هر معامله</th><th>جمع</th><th>وضعیت</th></tr></thead><tbody>${combos}</tbody></table></div>` : '<p class="muted">هنوز معامله بسته‌ای نیست.</p>'}</section>
+  <div class="cols">${dims}</div>`;
+}
+
+async function viewMasters() {
+  const p = new URLSearchParams();
+  if (state.account) p.set("account", state.account);
+  p.set("risk", state.mcRisk || 1); p.set("horizon", state.mcHorizon || 100);
+  const d = await api(`/api/masters?${p}`);
+  $("#filters").innerHTML = "";
+  state.master = state.master || "tharp";
+  const score = { tharp: d.tharp.score, brooks: d.brooks.score, buffett: d.buffett.score };
+  const sub = { tharp: d.tharp.sqn ? `SQN ${d.tharp.sqn.value}` : "", brooks: d.brooks.judged ? `از ${d.brooks.judged} معامله اخیر` : "", buffett: d.buffett.recent_known ? `از ${d.buffett.recent_known} معامله اخیر` : "" };
+  const body = { tharp: tharpTab, brooks: brooksTab, buffett: buffettTab }[state.master](d);
+  $("#view").innerHTML = `<h1 class="page-title">امتیاز اساتید</h1>
+    <p class="page-sub">معامله‌هایت از نگاه سه استاد. هر امتیاز از ۱۰۰ است و از نتیجه واقعی خودت می‌آید. ستاپ هر معامله خودکار از کندل‌های M15 حدس زده می‌شود و در جزئیات معامله می‌توانی درستش کنی.</p>
+    <div class="masters" role="tablist">${MASTERS.map(([k, name, what]) => `<button role="tab" data-master="${k}" aria-selected="${state.master === k}"><span>${name}</span><b>${scoreText(score[k])}</b><small>${what}${sub[k] ? ` · ${esc(sub[k])}` : ""}</small></button>`).join("")}</div>
+    <div role="tabpanel">${body}</div>
+    <p class="muted" style="margin-top:20px">این امتیازها برداشتی از ایده‌های کتاب‌های این افراد است، نه نظر خودشان و نه توصیه مالی.</p>`;
+  document.querySelectorAll("[data-master]").forEach((b) => b.addEventListener("click", () => { state.master = b.dataset.master; render(); }));
+  $("#mc")?.addEventListener("submit", (e) => { e.preventDefault(); state.mcRisk = +e.target.risk.value || 1; state.mcHorizon = +e.target.horizon.value || 100; render(); });
+  bindBrooks(d);
 }
 
 function reportHtml(text) {
@@ -722,7 +848,7 @@ function viewSources() {
   });
 }
 
-const VIEWS = { overview: viewOverview, news: viewNews, growth: viewGrowth, coach: viewCoach, sources: viewSources, trades: viewTrades, patterns: viewPatterns, rules: viewRules, theme: viewTheme, connect: viewConnect };
+const VIEWS = { overview: viewOverview, news: viewNews, growth: viewGrowth, masters: viewMasters, coach: viewCoach, sources: viewSources, trades: viewTrades, patterns: viewPatterns, rules: viewRules, theme: viewTheme, connect: viewConnect };
 
 async function render() {
   document.querySelectorAll("#nav button").forEach((b) => b.toggleAttribute("aria-current", false));

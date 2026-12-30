@@ -247,3 +247,13 @@ input.ltr{direction:ltr;text-align:left}
 .goal.reached{border-color:var(--up)}
 .goal.reached b{color:var(--up)}
 .goal p{margin-top:4px}
+.masters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:22px}
+.masters button{all:unset;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.masters button:focus-visible{outline:2px solid var(--accent)}
+.masters button[aria-selected=true]{border-color:var(--accent);background:var(--raised)}
+.masters button span{font-weight:600}
+.masters button b{font-size:1.6rem;line-height:1.2}
+.masters button b small{font-size:.8rem;color:var(--muted);font-weight:400;margin-inline-start:4px}
+.masters button>small{color:var(--muted);font-size:.8rem}
+.form.inline{grid-template-columns:repeat(auto-fit,minmax(160px,1fr));align-items:end;margin-bottom:12px}
+@media (max-width:640px){.masters{grid-template-columns:1fr}}

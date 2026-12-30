@@ -37,6 +37,7 @@ This project records every trade automatically, keeps the data on your own compu
 | **A story for every trade** | Entry, risk, exit, R multiple, best and worst price, and a timeline written in Persian. |
 | **Behaviour analytics** | Detects revenge entries, size increases after losses, missing stops, widened stops, early exits, overtrading and entries around high-impact news, and shows what each one cost. |
 | **Fundamentals by market** | Choose Dow, Nasdaq, gold, EUR/USD, GBP/USD or oil. See upcoming events, released figures against forecast, the usual reaction and relevant headlines. |
+| **Master scores** | Three lenses on your own record: Van Tharp's SQN with a Monte Carlo of the next trades, Al Brooks' trader's equation per setup with a pre-trade calculator, and Buffett's circle of competence by setup and session. Setups are guessed from M15 candles the expert sends and can be corrected per trade. |
 | **Profit withdrawal rule** | Tracks growth over a base (the balance after the last withdrawal). When it reaches your target, for example +30%, it tells you how much to withdraw (10% of the base, a third of the profit) so cash comes out and the rest compounds. Deposits are not counted as growth. |
 | **AI coach** | Reads your statistics, recent trades, notes and its own previous report. Works through Claude Code, an API key, or a copy-and-paste flow with no connection. |
 | **Discipline on the chart** | Daily loss limit, trade limit, loss streak, cooldown, missing stop and pre-news warnings appear in MetaTrader. |
@@ -133,6 +134,8 @@ app/feeds.py        Calendar and news collection
 app/ai.py           Coach and briefs through a configurable service
 app/backup.py       Daily backups without the API key
 app/growth.py       Account growth and the profit withdrawal rule
+app/setups.py       Setup list and the guess from M15 candles
+app/masters.py      SQN, Monte Carlo, trader's equation, circle of competence
 app/static/         Dashboard and themes
 launcher.py         Desktop shortcut: update, start, open
 tests/              Automated tests
@@ -148,7 +151,7 @@ pytest
 | Area | Status |
 |---|---|
 | macOS with MT5 on a demo account | Working: compiled, connected, live news and calendar |
-| Server, analytics, backups, launcher logic | Covered by 74 automated tests |
+| Server, analytics, backups, launcher logic | Covered by 80 automated tests |
 | Windows launcher and MT4 build | Written, not yet run on real systems |
 | AI briefs | Working through Claude Code on a Pro plan; API-key path tested with a local stand-in |
 | Netting accounts | Basic support; position reversals may not split exactly |

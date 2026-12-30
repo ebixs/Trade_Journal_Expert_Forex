@@ -54,7 +54,10 @@ CREATE TABLE IF NOT EXISTS ai_reports(
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, closed_trades INTEGER, model TEXT, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_kind ON ai_reports(kind, scope, created_at);
-DROP TABLE IF EXISTS candles;
+CREATE TABLE IF NOT EXISTS candles(
+  symbol TEXT NOT NULL, tf TEXT NOT NULL, time_utc INTEGER NOT NULL, time_raw INTEGER NOT NULL,
+  open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+  volume REAL NOT NULL DEFAULT 0, PRIMARY KEY(symbol, tf, time_utc));
 DROP TABLE IF EXISTS forecasts;
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
