@@ -5,8 +5,6 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from . import forecast
-
 FROM_TICKET = re.compile(r"from #(\d+)")
 SNAPSHOT_EVERY = 300  # seconds between stored equity points
 
@@ -70,18 +68,11 @@ class CalendarIn(BaseModel):
     actual: Optional[float] = None
 
 
-class CandleSetIn(BaseModel):
-    symbol: str = Field(max_length=40)
-    tf: str = Field(max_length=4)
-    bars: list[tuple[int, float, float, float, float, float]] = Field(default_factory=list, max_length=1000)
-
-
 class SyncIn(BaseModel):
     account: AccountIn
     positions: list[PositionIn] = Field(default_factory=list)
     deals: list[DealIn] = Field(default_factory=list)
     calendar: list[CalendarIn] = Field(default_factory=list)
-    candles: list[CandleSetIn] = Field(default_factory=list, max_length=20)
 
 
 def nz(value: Optional[float]) -> Optional[float]:
@@ -207,7 +198,6 @@ def apply_sync(conn, msg: SyncIn, now: Optional[int] = None) -> tuple[str, int]:
         _store_positions(conn, msg, account_id, offset, now)
         _store_equity(conn, msg, account_id, now)
         _store_calendar(conn, msg, offset, now)
-        forecast.store_candles(conn, msg.candles, offset)
     cursor = conn.execute(
         "SELECT COALESCE(MAX(time_raw),0) c FROM deals WHERE account_id=?", (account_id,)
     ).fetchone()["c"]

@@ -54,16 +54,8 @@ CREATE TABLE IF NOT EXISTS ai_reports(
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, closed_trades INTEGER, model TEXT, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_kind ON ai_reports(kind, scope, created_at);
-CREATE TABLE IF NOT EXISTS candles(
-  symbol TEXT NOT NULL, tf TEXT NOT NULL, time_utc INTEGER NOT NULL, time_raw INTEGER NOT NULL,
-  open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
-  volume REAL NOT NULL DEFAULT 0, PRIMARY KEY(symbol, tf, time_utc));
-CREATE TABLE IF NOT EXISTS forecasts(
-  id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, tf TEXT NOT NULL, base_time INTEGER NOT NULL,
-  base_close REAL NOT NULL, horizon INTEGER NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL,
-  mean_close TEXT NOT NULL, mean_high TEXT NOT NULL, mean_low TEXT NOT NULL, paths TEXT NOT NULL,
-  up_share REAL NOT NULL, seconds REAL, UNIQUE(symbol, tf, base_time, model));
-CREATE INDEX IF NOT EXISTS forecasts_symbol ON forecasts(symbol, tf, base_time);
+DROP TABLE IF EXISTS candles;
+DROP TABLE IF EXISTS forecasts;
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -82,16 +74,10 @@ DEFAULT_SETTINGS = {
     "feeds": [],      # extra RSS addresses added by the user
     "proxy": "",      # e.g. http://127.0.0.1:10809
     "backup_dir": "", # empty uses the default folder
-    "kronos": {
-        "enabled": False,
-        "symbols": [],
-        "timeframe": "H1",
-        "horizon": 12,
-        "model": "small",
-        "samples": 8,
-        "hf_endpoint": "",   # e.g. a Hugging Face mirror
-        "model_dir": "",     # a folder with downloaded weights, instead of downloading
-        "tokenizer_dir": "",
+    "withdrawal": {
+        "enabled": True,
+        "target_pct": 30,    # growth over the base that triggers a withdrawal
+        "withdraw_pct": 10,  # of the base; the rest of the profit stays and compounds
     },
     "ai": {
         "format": "openai",   # openai | anthropic

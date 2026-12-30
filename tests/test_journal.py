@@ -569,120 +569,64 @@ def test_finds_claude_code_inside_the_desktop_app(tmp_path):
     assert ai.desktop_claude([tmp_path / "missing"]) is None
 
 
-# --- Kronos --------------------------------------------------------------------
-from app import forecast  # noqa: E402
+# --- Profit withdrawal rule ---------------------------------------------------
+from app import growth  # noqa: E402
 
-KRONOS = {**db.DEFAULT_SETTINGS["kronos"], "enabled": True, "symbols": ["XAUUSD"], "horizon": 3, "samples": 2}
-
-
-def bars(n, start=1_790_006_400, step=3600, drift=1.0):
-    return [[start + i * step, 100 + i * drift, 101 + i * drift, 99 + i * drift, 100.5 + i * drift, 10] for i in range(n)]
+RULE = db.DEFAULT_SETTINGS["withdrawal"]
+DAY = 86400
 
 
-def sync_candles(conn, rows, now=NOW):
-    apply_sync(conn, SyncIn(account=ACC, candles=[{"symbol": "XAUUSD", "tf": "H1", "bars": rows}]), now)
+def money(i, amount, t):
+    return {"deal_id": f"m{i}", "type": "balance", "profit": amount, "commission": 0, "swap": 0, "fee": 0, "time_utc": t}
 
 
-def test_candles_are_stored_in_utc_and_requested_incrementally(conn):
-    db.put_setting(conn, "kronos", KRONOS)
-    assert forecast.candle_requests(conn) == ["CANDLES|XAUUSD|H1|0|500"]
-    rows = bars(5)
-    rows.append([rows[-1][0] + 3600, 100, 99, 101, 100, 1])  # high below low: dropped
-    sync_candles(conn, rows)
-    stored = forecast.load_candles(conn, "XAUUSD", "H1")
-    assert len(stored) == 5 and stored[0]["time_utc"] == rows[0][0] - 7200
-    assert forecast.candle_requests(conn) == [f"CANDLES|XAUUSD|H1|{rows[4][0]}|500"]
-    db.put_setting(conn, "kronos", {**KRONOS, "enabled": False})
-    assert forecast.candle_requests(conn) == []
+def pnl(i, amount, t):
+    return {"deal_id": f"t{i}", "type": "sell", "profit": amount, "commission": -1, "swap": 0, "fee": 0, "time_utc": t}
 
 
-def fake_runner(job, config, proxy):
-    last = job["candles"][-1][4]
-    return {"close": [last + 1, last + 2, last + 3], "high": [last + 2] * 3, "low": [last] * 3,
-            "paths": [[last + 1, last + 2, last + 3], [last - 1, last - 2, last + 1]], "seconds": 0.1}
+def test_goal_is_30_percent_over_the_base_and_a_third_of_profit_is_withdrawn():
+    deals = [money(1, 1000, 0), pnl(1, 301, DAY)]  # +300 net after commission
+    p = growth.plan(deals, 1300, RULE, 30 * DAY)
+    assert p["base"] == 1000 and p["goal"] == 1300 and p["reached"] is True
+    assert p["growth_pct"] == 30 and p["suggested"] == 100 and p["keep"] == 200 and p["next_base"] == 1200
 
 
-def test_scheduler_runs_once_per_new_candle(conn):
-    db.put_setting(conn, "kronos", KRONOS)
-    sync_candles(conn, bars(forecast.MIN_CONTEXT - 1))
-    job = forecast.Scheduler(lambda: conn, None)
-    job.tick(conn, runner=fake_runner)
-    assert conn.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0] == 0
-    sync_candles(conn, bars(forecast.MIN_CONTEXT))
-    job.tick(conn, runner=fake_runner)
-    job.tick(conn, runner=fake_runner)
-    assert conn.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0] == 1
-    f = forecast.latest(conn, "XAUUSD", "H1")
-    assert f["up_share"] == 1.0 and f["pred_move"] > 0
-    assert forecast.chart_lines(conn)[0].startswith("INFO|Kronos XAUUSD H1: +")
+def test_withdrawal_resets_the_base_and_deposits_are_not_growth():
+    deals = [money(1, 1000, 0), pnl(1, 401, DAY), money(2, -130, 2 * DAY), money(3, 500, 3 * DAY), pnl(2, 101, 4 * DAY)]
+    p = growth.plan(deals, 1870, RULE, 40 * DAY)
+    assert p["history"][0] == {"time": 2 * DAY, "amount": 130, "balance_before": 1400, "base": 1000,
+                               "growth_pct": 40.0, "by_rule": True, "suggested": 133.33}
+    assert p["base"] == 1770 and p["profit"] == 100 and p["reached"] is False
+    assert p["totals"] == {"withdrawn": 130, "by_rule": 130, "outside_rule": 0, "rule_count": 1, "deposits": 1500}
 
 
-def test_scheduler_reports_runner_errors(conn):
-    db.put_setting(conn, "kronos", KRONOS)
-    sync_candles(conn, bars(forecast.MIN_CONTEXT))
-    job = forecast.Scheduler(lambda: conn, None)
-
-    def broken(*a):
-        raise forecast.RunError("no weights")
-    job.tick(conn, runner=broken)
-    assert "no weights" in job.last_error
+def test_withdrawal_before_the_goal_is_outside_the_rule():
+    deals = [money(1, 1000, 0), pnl(1, 101, DAY), money(2, -50, 2 * DAY)]
+    p = growth.plan(deals, 1050, RULE, 3 * DAY)
+    assert p["history"][0]["by_rule"] is False and p["totals"]["outside_rule"] == 50 and p["base"] == 1050
 
 
-def test_forecasts_are_scored_against_later_candles(conn):
-    db.put_setting(conn, "kronos", KRONOS)
-    sync_candles(conn, bars(forecast.MIN_CONTEXT))
-    forecast.Scheduler(lambda: conn, None).tick(conn, runner=fake_runner)
-    rows = forecast.evaluate(conn, "XAUUSD", "H1")
-    assert rows[0]["complete"] is False
-    sync_candles(conn, bars(forecast.MIN_CONTEXT + 3))  # prices keep rising
-    row = forecast.evaluate(conn, "XAUUSD", "H1")[0]
-    assert row["complete"] and row["hit"] is True and row["actual_move"] > 0
-    card = forecast.scorecard([row])
-    assert card["scored"] == 1 and card["hit_rate"] == 100 and card["meaningful"] is False
+def test_missing_history_starts_from_the_derived_balance_and_pace_is_estimated():
+    p = growth.plan([pnl(1, 101, 0)], 1100, RULE, 30 * DAY)  # no deposit deal in the synced history
+    assert p["known_start"] is True and p["base"] == 1000 and p["growth_pct"] == 10
+    assert p["monthly_pct"] == 10.0 and p["eta_days"] == 53  # 1.1 a month reaches 1.3 after ~83 days
+    assert growth.plan([], 0, RULE, 0)["ready"] is False
 
 
-def test_p_value_and_meaningful_threshold():
-    assert forecast._p_value(5, 10) == 1.0
-    assert forecast._p_value(25, 30) < 0.001
-    assert 0.0 < forecast._p_value(600, 1000) < 0.0001
-    rows = [{"complete": True, "hit": True, "agreement": 1, "mae": 1, "naive_mae": 2}] * 30
-    assert forecast.scorecard(rows)["meaningful"] is True and forecast.scorecard(rows)["skill"] == 50
-
-
-def test_trades_are_marked_with_or_against_a_fresh_forecast(conn):
-    db.put_setting(conn, "kronos", KRONOS)
-    sync_candles(conn, bars(forecast.MIN_CONTEXT))
-    forecast.Scheduler(lambda: conn, None).tick(conn, runner=fake_runner)
-    base = forecast.latest(conn, "XAUUSD", "H1")["base_time"]
-    trade = {"closed": True, "symbol": "XAUUSD", "open_time": base + 1800, "side": "buy", "net": 5}
-    assert forecast.align_trades(conn, [trade])[0]["with_kronos"] is True
-    assert forecast.align_trades(conn, [{**trade, "side": "sell"}])[0]["with_kronos"] is False
-    assert forecast.align_trades(conn, [{**trade, "open_time": base + 5 * 3600}]) == []
-
-
-def test_kronos_api_and_settings(client):
-    data = client.get("/api/kronos").json()
-    assert data["installed"] is False and data["symbol"] == ""
-    bad = {"kronos": {**KRONOS, "timeframe": "D1"}}
-    assert client.put("/api/settings", json=bad).status_code == 422
-    good = {"kronos": {**KRONOS, "symbols": ["XAUUSD@", " XAUUSD@ ", "US30"]}}
-    assert client.put("/api/settings", json=good).status_code == 200
-    assert client.get("/api/kronos").json()["config"]["symbols"] == ["XAUUSD@", "US30"]
+def test_growth_api_settings_and_chart_alert(client):
     token = client.get("/api/settings").json()["token"]
-    reply = client.post("/api/ea/sync", json=body(), headers={"X-Journal-Token": token}).text
-    assert "CANDLES|XAUUSD@|H1|0|500" in reply
-
-
-def test_build_job_uses_local_folders_when_given():
-    job = forecast.build_job([{"time_utc": 1, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 3}],
-                             {**KRONOS, "model_dir": "/w/model"})
-    assert job["model"] == "/w/model" and job["tokenizer"] == "NeoQuasar/Kronos-Tokenizer-base"
-    assert job["step"] == 3600 and job["candles"][0] == [1, 1, 2, 0.5, 1.5, 3]
-
-
-def test_apple_silicon_gets_a_native_python(monkeypatch):
-    monkeypatch.setattr(forecast, "apple_silicon", lambda: True)
-    assert forecast.python_request() == "cpython-3.12-macos-aarch64-none"
+    headers = {"X-Journal-Token": token}
+    deals = [{"id": "1", "position": "1", "type": "balance", "profit": 1000, "time": 1},
+             {"id": "2", "position": "2", "symbol": "XAUUSD", "type": "sell", "entry": "out", "profit": 400, "time": 2}]
+    acc = {"login": "1", "server": "S", "currency": "USD", "gmt_offset": 0, "balance": 1400}
+    reply = client.post("/api/ea/sync", json={"account": acc, "deals": deals}, headers=headers).text
+    assert "|warn|Account is up 40.0%. Your rule says withdraw 133.33 now." in reply
+    data = client.get("/api/growth").json()
+    assert data["accounts"][0]["reached"] is True and data["accounts"][0]["suggested"] == 133.33
+    assert client.put("/api/settings", json={"withdrawal": {"enabled": True, "target_pct": 10, "withdraw_pct": 20}}).status_code == 422
+    assert client.put("/api/settings", json={"withdrawal": {"enabled": False, "target_pct": 50, "withdraw_pct": 20}}).status_code == 200
+    assert "Account is up" not in client.post("/api/ea/sync", json={"account": acc}, headers=headers).text
+    assert client.get("/api/kronos").status_code in (404, 405)
 
 
 def test_event_titles_get_persian_names():

@@ -240,3 +240,10 @@ input.ltr{direction:ltr;text-align:left}
   .grid2{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (prefers-reduced-motion:no-preference){.toast{animation:rise .18s ease-out}@keyframes rise{from{opacity:0;transform:translateY(6px)}}}
+.progress{height:12px;border-radius:999px;background:var(--grid);overflow:hidden;margin-top:18px}
+.progress span{display:block;height:100%;background:var(--accent);border-radius:inherit;min-width:2px}
+.progress-scale{display:flex;justify-content:space-between;font-size:.8rem;margin-top:6px}
+.goal{margin-top:16px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
+.goal.reached{border-color:var(--up)}
+.goal.reached b{color:var(--up)}
+.goal p{margin-top:4px}

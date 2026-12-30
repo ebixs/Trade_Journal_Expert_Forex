@@ -57,33 +57,25 @@ def _seed_news(conn, now):
     conn.commit()
 
 
-def _seed_kronos(conn, now, rng):
-    """Invented candles and forecasts so the Kronos page can be explored without the model."""
-    import json
-    hour = 3600
-    start = (now // hour) * hour - 500 * hour
-    price, candles = 2640.0, []
-    for i in range(500):
-        o = price
-        c = o + rng.gauss(0, 3)
-        candles.append((start + i * hour, o, max(o, c) + abs(rng.gauss(0, 1.5)), min(o, c) - abs(rng.gauss(0, 1.5)), c))
-        price = c
-    conn.executemany("INSERT INTO candles VALUES('XAUUSD',?,?,?,?,?,?,?,100)",
-                     [("H1", t, t + OFFSET, o, h, l, c) for t, o, h, l, c in candles])
-    for k in range(120, 500, 3):
-        base_t, base_c = candles[k][0], candles[k][4]
-        future = [x[4] for x in candles[k + 1:k + 13]]
-        drift = (future[-1] - base_c) if len(future) == 12 and rng.random() < 0.25 else rng.gauss(0, 6)
-        paths = [[base_c + drift * (j + 1) / 12 + rng.gauss(0, 3) for j in range(12)] for _ in range(8)]
-        mean = [sum(p[j] for p in paths) / 8 for j in range(12)]
-        up = sum(p[-1] > base_c for p in paths) / 8
-        conn.execute("INSERT INTO forecasts(symbol,tf,base_time,base_close,horizon,model,created_at,mean_close,mean_high,mean_low,paths,up_share,seconds) "
-                     "VALUES('XAUUSD','H1',?,?,12,'small',?,?,?,?,?,?,2.1)",
-                     (base_t, base_c, base_t + 60, json.dumps(mean), json.dumps([m + 1 for m in mean]),
-                      json.dumps([m - 1 for m in mean]), json.dumps(paths), up))
-    from app import db
-    db.put_setting(conn, "kronos", {**db.DEFAULT_SETTINGS["kronos"], "enabled": True, "symbols": ["XAUUSD"]})
-    conn.commit()
+def _with_balance(deals, first_time):
+    """A first deposit, two early winners, and one withdrawal made by the 30/10 rule."""
+    def winner(ticket, opened, price, close, profit):
+        return [DealIn(id=f"{ticket}1", position=str(ticket), symbol="XAUUSD", type="buy", entry="in", volume=1.0,
+                       price=price, sl=price - 12, tp=close, time=opened + OFFSET),
+                DealIn(id=f"{ticket}2", position=str(ticket), symbol="XAUUSD", type="sell", entry="out", volume=1.0,
+                       price=close, profit=profit, time=opened + 5 * 3600 + OFFSET)]
+
+    day = 86400
+    deposit = DealIn(id="D1", position="D1", type="balance", profit=4000.0, time=first_time - 30 * day + OFFSET,
+                     comment="Deposit")
+    early = winner(400001, first_time - 25 * day, 2610.0, 2623.0, 1300.0)
+    taken = round(1300.0 / 3, 2)
+    withdrawal = DealIn(id="W1", position="W1", type="balance", profit=-taken, time=first_time - 24 * day + OFFSET,
+                        comment="Withdrawal")
+    later = winner(400002, first_time - 12 * day, 2628.0, 2637.0, 900.0)
+    extra = [deposit, *early, withdrawal, *later]
+    balance = sum(d.profit + d.commission + d.swap + d.fee for d in deals + extra)
+    return extra, round(balance, 2)
 
 
 def seed(path):
@@ -113,10 +105,11 @@ def seed(path):
         deals += legs
         cursor = max(cursor, last_close)
         last_loss = profit < 0
-    apply_sync(conn, SyncIn(account=ACCOUNT, deals=deals), now - 60)
+    money, balance = _with_balance(deals, now - 75 * 86400)
+    account = ACCOUNT.model_copy(update={"balance": balance, "equity": balance + 65.0})
+    apply_sync(conn, SyncIn(account=account, deals=deals + money), now - 60)
     positions = [PositionIn(id="900001", symbol="XAUUSD", side="buy", volume=0.1, price=2652.4,
                             time=now - 2400 + OFFSET, sl=2644.0, tp=2668.0, profit=65.0)]
-    apply_sync(conn, SyncIn(account=ACCOUNT, positions=positions), now)
+    apply_sync(conn, SyncIn(account=account, positions=positions), now)
     _seed_news(conn, now)
-    _seed_kronos(conn, now, rng)
     conn.close()
