@@ -1,0 +1,6 @@
+# Images and fonts are binary: never diff them or convert their line endings.
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.woff2 binary
